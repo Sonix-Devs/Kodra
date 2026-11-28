@@ -49,6 +49,20 @@ build() {
 	# by those too — which linked a host binary with our Android --resource-dir and
 	# failed on -lgcc, and would have produced a host tool the runner cannot execute.
 	mkdir -p "$PKG_DIR/bin"
+	# V8's base library takes stack traces with _Unwind_Backtrace/_Unwind_GetIP, which on
+	# Android come from the LLVM unwinder. The NDK ships libunwind.a beside the
+	# compiler-rt builtins, so it is passed by absolute path rather than relying on the
+	# driver's own search order; -lunwind is the fallback spelling.
+	local unwind_lib
+	unwind_lib="$(find "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt" -name 'libunwind.a' \
+		-path '*aarch64*' 2>/dev/null | head -n 1 || true)"
+	NODE_LINK_EXTRA="-llog $PKG_DIR/cpu-features.o"
+	if [ -n "$unwind_lib" ]; then
+		NODE_LINK_EXTRA="$NODE_LINK_EXTRA $unwind_lib"
+	else
+		printf 'node: error: no libunwind.a under the NDK, using -lunwind\n' >&2
+		NODE_LINK_EXTRA="$NODE_LINK_EXTRA -lunwind"
+	fi
 	# Both wrappers record their argv, tagged with which one ran: when a link fails,
 	# make does not echo the command, and 'was this linked by the C or the C++ driver'
 	# is the difference between an object being on the command line and not.
@@ -57,14 +71,14 @@ build() {
 	# draw 'linker input unused' from every one of the 1 600 objects. Both wrappers need
 	# the link branch, because gyp's LINK.target can resolve to either driver for a
 	# target built through the C compiler.
-	printf '#!/bin/sh\nprintf "cc %%s\\n" "$*" >>%s\ncase " $* " in\n*" -c "*|*" -E "*) exec %s %s -std=gnu17 -O2 "$@" ;;\nesac\nexec %s %s %s "$@" -llog %s\n' \
+	printf '#!/bin/sh\nprintf "cc %%s\\n" "$*" >>%s\ncase " $* " in\n*" -c "*|*" -E "*) exec %s %s -std=gnu17 -O2 "$@" ;;\nesac\nexec %s %s %s "$@" %s\n' \
 		"$PKG_DIR/cc.log" "$CC" "$ANDROID_CFLAGS" \
-		"$CC" "$ANDROID_CFLAGS" "$ANDROID_LDFLAGS" "$PKG_DIR/cpu-features.o" >"$PKG_DIR/bin/node-cc"
+		"$CC" "$ANDROID_CFLAGS" "$ANDROID_LDFLAGS" "$NODE_LINK_EXTRA" >"$PKG_DIR/bin/node-cc"
 	# -std goes after "$@": gyp appends its own flags to the wrapper's, and node 24 needs
 	# C++20, so the last word on the command line has to be C++20.
-	printf '#!/bin/sh\nprintf "cxx %%s\\n" "$*" >>%s\ncase " $* " in\n*" -c "*|*" -E "*) exec %s %s -O2 -fno-rtti "$@" -std=gnu++20 ;;\nesac\nexec %s %s -O2 -fno-rtti %s "$@" -std=gnu++20 -llog %s\n' \
+	printf '#!/bin/sh\nprintf "cxx %%s\\n" "$*" >>%s\ncase " $* " in\n*" -c "*|*" -E "*) exec %s %s -O2 -fno-rtti "$@" -std=gnu++20 ;;\nesac\nexec %s %s -O2 -fno-rtti %s "$@" -std=gnu++20 %s\n' \
 		"$PKG_DIR/cc.log" "$CXX" "$ANDROID_CFLAGS" \
-		"$CXX" "$ANDROID_CFLAGS" "$ANDROID_LDFLAGS" "$PKG_DIR/cpu-features.o" >"$PKG_DIR/bin/node-cxx"
+		"$CXX" "$ANDROID_CFLAGS" "$ANDROID_LDFLAGS" "$NODE_LINK_EXTRA" >"$PKG_DIR/bin/node-cxx"
 	chmod +x "$PKG_DIR/bin/node-cc" "$PKG_DIR/bin/node-cxx"
 	# Node's bundled zlib calls android_getCpuFeatures() whenever ARMV8_OS_ANDROID is
 	# defined, and gyp adds only the NDK's cpufeatures *include* directory, never an

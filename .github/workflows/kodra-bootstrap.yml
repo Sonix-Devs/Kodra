@@ -421,11 +421,13 @@ jobs:
             build-out/src/node-24.22.1/out
             build-out/src/node-24.22.1/config.gypi
           key: node-out-v1-${{ runner.os }}-${{ hashFiles('kodra/bootstrap/packages/node.sh', 'kodra/bootstrap/toolchain.sh', 'kodra/bootstrap/lib/*.sh') }}
-          # Caches are scoped to the ref they were saved from, so a pull_request run never
-          # sees the branch's entry under the same key and rebuilt node cold every time.
-          # A prefix match takes the nearest previous build instead; configure and make
-          # decide what that build still has to redo, so a near miss costs recompilation,
-          # not correctness.
+          # Cache scope is the ref, so restoring is only ever a same-ref affair: a pull
+          # request's runs share refs/pull/N/merge with each other and with nothing else.
+          # The exact key then still misses whenever a hashed file changes mid-PR, which
+          # for node means a cold two-hour rebuild for an edit that touched one flag. The
+          # prefix fallback takes the nearest previous build of the same ref instead, and
+          # configure plus make decide what that build has to redo — a near miss costs
+          # recompilation, not correctness.
           restore-keys: |
             node-out-v1-${{ runner.os }}-
 

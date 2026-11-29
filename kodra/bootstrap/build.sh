@@ -279,10 +279,22 @@ EOF
 		return 1
 	fi
 
+	# A recipe pins its source with either a sha256 of the tarball or, when the
+	# registry publishes only dist.integrity, a sha512; record which one it was
+	# instead of assuming a field that some packages do not define.
+	local digest
+	if [ -n "${PKG_SHA256:-}" ]; then
+		digest="sha256:$PKG_SHA256"
+	elif [ -n "${PKG_SHA512:-}" ]; then
+		digest="sha512:$PKG_SHA512"
+	else
+		digest="unpinned"
+	fi
+
 	local json="$PREFIX_DIR/etc/kodra/packages/$name.json"
 	{
-		printf '{\n  "name": "%s",\n  "version": "%s",\n  "source": "%s",\n  "sha256": "%s",\n  "files": [\n' \
-			"$name" "$PKG_VERSION" "$PKG_URL" "$PKG_SHA256"
+		printf '{\n  "name": "%s",\n  "version": "%s",\n  "source": "%s",\n  "digest": "%s",\n  "files": [\n' \
+			"$name" "$PKG_VERSION" "$PKG_URL" "$digest"
 		printf '%s\n' "$new_files" | sed -e "s|^$PREFIX_DIR||" -e 's|.*|    "&",|' | sed '$ s/,$//'
 		printf '  ]\n}\n'
 	} >"$json"

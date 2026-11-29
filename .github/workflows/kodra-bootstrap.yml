@@ -406,6 +406,13 @@ jobs:
       # packages after it are quick. Caching the build tree is what makes iterating on
       # them practical. The key covers every script that decides a flag or a version, so
       # a hit means the objects were produced by the same recipe the run would execute.
+      # The cache key covers what decides node's objects: the recipe (source version,
+      # wrappers, configure arguments) and the toolchain (flags). build.sh is left out
+      # deliberately — it changes for smoke-test wording and metadata that cannot affect
+      # the binary, and each such edit would otherwise cost a cold two-hour build. A
+      # change that does matter is not missed: the recipe re-runs configure every build,
+      # regenerating out/Makefile and config.gypi, and make then rebuilds what the new
+      # configuration invalidates.
       - name: Restore the node build
         if: contains(format(',{0},', env.KODRA_PACKAGES), ',node,')
         uses: actions/cache/restore@v4
@@ -413,7 +420,7 @@ jobs:
           path: |
             build-out/src/node-24.22.1/out
             build-out/src/node-24.22.1/config.gypi
-          key: node-out-v1-${{ runner.os }}-${{ hashFiles('kodra/bootstrap/packages/node.sh', 'kodra/bootstrap/build.sh', 'kodra/bootstrap/toolchain.sh', 'kodra/bootstrap/lib/*.sh') }}
+          key: node-out-v1-${{ runner.os }}-${{ hashFiles('kodra/bootstrap/packages/node.sh', 'kodra/bootstrap/toolchain.sh', 'kodra/bootstrap/lib/*.sh') }}
 
       - name: Build node
         if: contains(format(',{0},', env.KODRA_PACKAGES), ',node,')
@@ -440,7 +447,7 @@ jobs:
           path: |
             build-out/src/node-24.22.1/out
             build-out/src/node-24.22.1/config.gypi
-          key: node-out-v1-${{ runner.os }}-${{ hashFiles('kodra/bootstrap/packages/node.sh', 'kodra/bootstrap/build.sh', 'kodra/bootstrap/toolchain.sh', 'kodra/bootstrap/lib/*.sh') }}
+          key: node-out-v1-${{ runner.os }}-${{ hashFiles('kodra/bootstrap/packages/node.sh', 'kodra/bootstrap/toolchain.sh', 'kodra/bootstrap/lib/*.sh') }}
 
       - name: Build node-pty
         if: contains(format(',{0},', env.KODRA_PACKAGES), ',node-pty,')

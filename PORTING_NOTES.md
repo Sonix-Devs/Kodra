@@ -142,17 +142,32 @@ correct ABI note and no glibc symbols, yet could never have run. Only executing
 it caught that, and only a symbol-resolved backtrace (`kodra/bootstrap/lib/where.py`)
 named it.
 
-## 2026-11-28 — node 24.22.1 builds for bionic (bootstrap milestone 2)
+## 2026-11-28 — bash, git, node and node-pty run on bionic (bootstrap milestone 2)
 
-**Done (evidence: bootstrap run `46197975247`, step "Build node"):** `node` and `npm`
-are built from the pinned source tarball, installed into the device prefix, and pass the
-recipe's artifact assertion (`bin/node`, `bin/npm`). The build is a cross build with
-`--dest-os=android --dest-cpu=arm64`: 3 200+ translation units, V8 included, every
-object targeting `aarch64-linux-android28` with bionic's libc++.
+**Done (evidence: bootstrap run `46280518245`, every step green):** the whole userland
+— zlib, bash, git, node 24.22.1 and node-pty — builds from pinned sources, installs
+into the device prefix, and then **runs there**. The smoke step executes seven checks inside
+the Android userland (same chroot as milestone 1: the official API 28 system image's
+`/system`, our prefix at the app path) and all pass:
 
-Building Node for bionic is mostly a matter of telling gyp the truth about two
-toolsets at once — the target (bionic) and the host (the runner) — because Node compiles
-the same source tree for both and shares one `OS` variable between them.
+```text
+GNU bash, version 5.2.37(1)-release (aarch64-unknown-linux-android)
+kodra-bash-ok  HOME=/data/data/dev.sonixdevs.kodra/files/home PREFIX=…/files/usr
+git version 2.47.1                  git init/add/commit/log round-trip: "first", a.txt
+v24.22.1                            arm64 android uv=1.52.1 v8=13.6.233.17-node.58
+PTY_OK pty=1.52.1                   (node-pty spawned bash on a real PTY and got bytes back)
+```
+
+The packed artifact — the prefix as one tarball, `kodra-bootstrap-aarch64` — is 44 MB
+and contains everything above. What it still does not prove: a device (milestone 1's
+caveats apply unchanged), and the app itself, which has not been built against this
+prefix yet.
+
+### What building node for bionic required
+
+Building Node for bionic is mostly a matter of telling gyp the truth about two toolsets
+at once — the target (bionic) and the host (the runner) — because Node compiles the same
+source tree for both and shares one `OS` variable between them.
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
@@ -174,7 +189,7 @@ Three of these are worth remembering beyond Node:
   makes Node's own dependencies choose their bionic configurations — c-ares, for one,
   only undefines `HAVE_GETSERVBYPORT_R` in its `config/android/` header, and bionic has
   no `getservbyport_r`. A `--dest-os=linux` fallback compiles a libc-agnostic tree and
-  fails there.
+  fails there. It is also why `process.platform` is `android` rather than `linux`.
 - A single `OS` variable means "the platform I am building for" and "the platform I am
   building on" cannot disagree in gyp, and the host toolset silently inherits the
   target's conditions. Every host-side fix above exists because of that.
@@ -183,9 +198,37 @@ Three of these are worth remembering beyond Node:
   publishes a failing recipe's tail as its own annotations and recipes print a handful
   of short `node: error:` lines that the driver's window can carry.
 
-**Not proven:** the binary has not run on a device (see milestone 1's limits). The WebAssembly
-trap handler is compiled out on the target — that is V8's own choice for Android, not a
-Kodra decision — so wasm traps take the fallback path there.
+### node-pty: what a glibc-only addon assumes
+
+node-pty is a native addon, so it inherits both Node's Android configuration and
+glibc's assumptions. Each row below stopped the build or would have stopped the addon at
+load time:
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `cannot find -lutil` | `binding.gyp` adds `-lutil` on every non-Windows, non-mac platform; bionic has no libutil at all — `openpty`/`forkpty` live in libc there | the entry is removed from `binding.gyp` before gyp reads it, anchored on the one line that holds it |
+| npm refuses to install: `EBADDEVENGINES` | node-pty 1.2.0-beta.18 declares `devEngines` demanding node ≥24 and npm ≥11.6.3 `onFail:error`, enforced for the package being installed into — while the build host only needs a node new enough to run node-gyp | the field is dropped from the package's own manifest; the ABI comes from the headers, not from the build host |
+| `fatal error: pty.h: file not found` | `pty.cc` includes `<pty.h>` unconditionally and bionic has none. Force-including a shim does not help: the `#include <pty.h>` still has to resolve | the Kodra shim is installed as `<pty.h>` in a private include directory, and `-I` points at it — only when a probe shows `forkpty(3)` is missing |
+| `gyp: Undefined variable android_ndk_path`, `-fno-exceptions` breaks node-addon-api | node-gyp reads the *node tree's* `common.gypi`, which takes the OS from the target's `config.gypi` (`android`) and so enters its Android branch | pass `--android_ndk_path` exactly as the node build does, and re-enable exceptions after gyp's `-fno-exceptions`, because node-pty uses node-addon-api's `*_except` target |
+| addon built against the wrong ABI | node-gyp compiles against `<nodedir>/include/node`, which a source checkout does not contain; without it, node-gyp downloads headers for whichever node runs the build | copy the headers that `make install` just put in the prefix back into the source tree, so `--nodedir` is a complete node tree |
+| link: `-Wl,--dynamic-linker=/system/bin/linker64` in an addon | an addon is a shared object and must not request a program interpreter; the toolchain's link flags always carry that flag | strip it from the addon's `LDFLAGS` |
+| load: `dlopen failed: cannot locate symbol` / `libc++_shared.so` missing | the clang driver links libc++ as a shared library, and an app process has no copy on its search path | `ensure_shared_runtime` inspects the ELF and ships the NDK's `libc++_shared.so` into `$PREFIX/lib` when the binary asks for it |
+
+### The smoke tests
+
+`build.sh verify` does not check files; it checks behaviour, through
+`android-runtime.sh run`, which executes inside the Android userland:
+
+| Check | Proves |
+| --- | --- |
+| `bash-version`, `bash-echo="kodra-bash-ok"` | the staged bash is a working interpreter on bionic, with `HOME`/`PREFIX` pointing at the app layout |
+| `git-version`, `git-roundtrip` | git reports its version *and* completes `init`/`add`/`commit`/`log`/`ls-files` — scripts, templates and `git-commit` all execute |
+| `node-version`, `node-arch="arm64 android"` | node starts, and is the build this repo pinned, for this platform |
+| `node-pty="PTY_OK"` | a real PTY: `forkpty`, a forked bash, and bytes both ways through the master fd. A stub or a prebuild cannot produce `PTY_OK` |
+
+**Not proven:** the device, as in milestone 1. The WebAssembly trap handler is compiled
+out on the target — V8's own choice for Android, not a Kodra decision — so wasm traps
+take the fallback path there.
 
 ## Stage 1 verification (2026-11-20 → 2026-11-26 complete)
 

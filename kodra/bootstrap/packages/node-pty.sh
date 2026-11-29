@@ -120,19 +120,25 @@ KODRA_PTY_PKG
 
 	# The addon is a shared object: it must not request a program interpreter, so the
 	# loader flag in the toolchain's link flags is dropped rather than inherited.
-	# Exceptions stay on: node-pty depends on node-addon-api's *_except target, which
-	# defines NAPI_CPP_EXCEPTIONS and compiles throw/catch whether or not the addon wants
-	# them, so -fno-exceptions fails in the first addon-api header.
+	# Two of the addon's flags come from the node tree rather than from here. node-gyp
+	# includes <nodedir>/common.gypi, and that file reads the OS from the *target's*
+	# config.gypi — which says 'android' — so its Android branch applies: it dereferences
+	# android_ndk_path, which is undefined unless it is passed as a variable exactly as
+	# the node build passes it, and it puts -fno-exceptions in cflags_cc. node-pty
+	# depends on node-addon-api's *_except target, which defines NAPI_CPP_EXCEPTIONS and
+	# compiles throw/catch, so exceptions are re-enabled after it; env CXXFLAGS are
+	# appended after gyp's own flags, so -fexceptions wins.
 	local pty_ldflags
 	pty_ldflags="$(printf '%s' "$ANDROID_LDFLAGS" | sed 's|-Wl,--dynamic-linker=[^ ]*||')"
 
 	CC="$CC" CXX="$CXX" AR="$AR" \
 		CFLAGS="$ANDROID_CFLAGS -O2 $shim_flags" \
-		CXXFLAGS="$ANDROID_CFLAGS -O2 -fno-rtti $shim_flags" \
+		CXXFLAGS="$ANDROID_CFLAGS -O2 -fno-rtti -fexceptions $shim_flags" \
 		LDFLAGS="$pty_ldflags -L$KODRA_PREFIX/lib" \
 		./node_modules/.bin/node-gyp rebuild \
 		--nodedir="$nodedir" \
 		--arch=arm64 \
+		--android_ndk_path="$ANDROID_NDK_ROOT" \
 		--release >node-gyp.log 2>&1 || {
 		_node_pty_report node-gyp.log
 		return 1

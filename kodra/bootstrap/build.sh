@@ -189,6 +189,27 @@ audit_elf() {
 	return "$bad"
 }
 
+# ensure_shared_runtime <elf> — the clang driver links libc++ as a shared library by
+# default for Android, and the NDK ships libc++_shared.so inside its sysroot instead of
+# installing it into the prefix. A binary that names it cannot start on a device until
+# the prefix carries it, and nothing in the build would otherwise notice: the library
+# is not on any link line, so no error appears until the process is executed.
+ensure_shared_runtime() {
+	local file="$1" lib
+	[ -f "$file" ] || return 0
+	readelf -d "$file" 2>/dev/null | grep -q 'libc++_shared\.so' || return 0
+	[ -f "$KODRA_ROOTFS$KODRA_PREFIX/lib/libc++_shared.so" ] && return 0
+	lib="$(find "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt" -name libc++_shared.so \
+		-path '*aarch64*' 2>/dev/null | head -1)"
+	if [ -z "$lib" ]; then
+		ci_error "runtime" "$(basename "$file") needs libc++_shared.so and the NDK has none"
+		return 1
+	fi
+	mkdir -p "$KODRA_ROOTFS$KODRA_PREFIX/lib" || return 1
+	cp "$lib" "$KODRA_ROOTFS$KODRA_PREFIX/lib/libc++_shared.so" || return 1
+	ci_notice "runtime" "prefix now ships libc++_shared.so, needed by $(basename "$file")"
+}
+
 install_one() {
 	local name="$1"
 	local before after

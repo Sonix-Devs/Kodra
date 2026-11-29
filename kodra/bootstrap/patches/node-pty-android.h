@@ -102,5 +102,11 @@ static pid_t kodra_forkpty(int *amaster, char *name,
 	return pid;
 }
 
+/* pty.cc calls the libutil names. This header stands in for <pty.h> when bionic has
+ * none, so the calls have to land on the definitions above; when bionic does have
+ * <pty.h> the build never installs this file. */
+#define forkpty kodra_forkpty
+#define openpty kodra_openpty
+
 #endif /* __ANDROID__ */
 #endif /* KODRA_NODE_PTY_ANDROID_H */

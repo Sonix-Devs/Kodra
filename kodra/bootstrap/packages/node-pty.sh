@@ -17,33 +17,80 @@ PKG_SHA512="3Rej3788OnasAwoSmTZhlCeUraJ9CQldtL5b571b9+3Nv47+PaxA5VPIGOOs+16OYQeP
 PKG_ARTIFACTS="lib/node_modules/node-pty/build/Release/pty.node"
 
 build() {
-	local archive src nodedir shim dest
+	local archive src nodedir dest
 	archive="$(pkg_fetch_sha512 "$PKG_URL" "$PKG_SHA512")" || return 1
 	pkg_extract "$archive" "$PKG_DIR" >/dev/null || return 1
 	src="$PKG_DIR/package"
-	nodedir="$BUILD_ROOT/src/node-$NODE_VERSION"
+	# node-pty asks for -lutil on every non-Windows, non-mac platform, and bionic has no
+	# libutil at all: openpty/forkpty live in libc there. The entry can never resolve, so
+	# it is removed before gyp reads the file. Anchored on the one line that holds it.
+	if grep -q "'-lutil'" "$src/binding.gyp"; then
+		python3 - "$src/binding.gyp" <<'KODRA_PTY_GYP' || return 1
+import re
+import sys
 
-	if [ ! -f "$nodedir/common.gypi" ]; then
-		ci_error "node-pty" "Node source tree missing at $nodedir (build node first)"
+path = sys.argv[1]
+with open(path, encoding="utf-8") as handle:
+    text = handle.read()
+patched, count = re.subn(r"^[ \t]*'-lutil'\n", "", text, count=1, flags=re.M)
+if count != 1:
+    sys.exit("expected one -lutil entry in binding.gyp, removed %d" % count)
+with open(path, "w", encoding="utf-8") as handle:
+    handle.write(patched)
+KODRA_PTY_GYP
+		ci_notice "node-pty" "dropped -lutil from binding.gyp: bionic keeps pty helpers in libc"
+	fi
+	# The node recipe extracts into $BUILD_ROOT/src/node-<version>, which leaves the
+	# tarball's own top-level directory inside it; accept either shape rather than
+	# encoding one of them here.
+	nodedir=""
+	local candidate
+	for candidate in "$BUILD_ROOT/src/node-$NODE_VERSION/node-v$NODE_VERSION" \
+		"$BUILD_ROOT/src/node-$NODE_VERSION"; do
+		if [ -f "$candidate/common.gypi" ]; then
+			nodedir="$candidate"
+			break
+		fi
+	done
+	if [ -z "$nodedir" ]; then
+		ci_error "node-pty" "no Node source tree with common.gypi under $BUILD_ROOT/src/node-$NODE_VERSION (build node first)"
 		return 1
 	fi
 
-	# bionic carries the posix_openpt family but forkpty(3)/openpty(3) are glibc
-	# libutil inventions. Probe rather than assume, and force-include the shim only
-	# when the platform really lacks them.
-	shim=""
+	# node-gyp compiles an addon against <nodedir>/include/node, which a source
+	# checkout does not contain — `make install` creates it, and the node recipe has
+	# just installed into the prefix. Copying it back is what makes the tree a valid
+	# --nodedir; without it node-gyp falls back to downloading headers for whatever
+	# node runs the build, and the addon would then be built against the wrong ABI.
+	if [ ! -f "$nodedir/include/node/node_version.h" ]; then
+		if [ ! -d "$KODRA_ROOTFS$KODRA_PREFIX/include/node" ]; then
+			ci_error "node-pty" "no installed headers at $KODRA_ROOTFS$KODRA_PREFIX/include/node"
+			return 1
+		fi
+		mkdir -p "$nodedir/include/node"
+		cp -a "$KODRA_ROOTFS$KODRA_PREFIX/include/node/." "$nodedir/include/node/" || return 1
+		ci_notice "node-pty" "copied installed headers into $nodedir/include/node"
+	fi
+
+	# pty.cc includes <pty.h> and calls forkpty(3). Probe rather than assume: if bionic
+	# provides both, nothing is patched. If it does not, the Kodra header is installed as
+	# <pty.h> in a private include directory — force-including it alone would not help,
+	# because the #include <pty.h> in pty.cc still has to resolve.
+	shim_flags=""
 	if printf '#include <pty.h>\nint main(void){return forkpty(0,0,0,0);}\n' |
 		"$CC" $ANDROID_CFLAGS -x c - -o /dev/null $ANDROID_LDFLAGS 2>/dev/null; then
-		ci_notice "node-pty" "bionic provides forkpty(3); building without the shim"
+		ci_notice "node-pty" "bionic provides pty.h and forkpty(3); building unpatched"
 	else
-		ci_notice "node-pty" "bionic lacks forkpty(3); force-including the Kodra PTY shim"
-		shim="-include $here/patches/node-pty-android.h"
+		mkdir -p "$PKG_DIR/shim" || return 1
+		cp "$here/patches/node-pty-android.h" "$PKG_DIR/shim/pty.h" || return 1
+		shim_flags="-I$PKG_DIR/shim"
+		ci_notice "node-pty" "bionic lacks forkpty(3); using the Kodra <pty.h>"
 	fi
 
 	cd "$src" || return 1
 	# --ignore-scripts: node-pty's install hook downloads prebuilds, which is exactly
 	# what must not happen here.
-	npm install --ignore-scripts --no-audit --no-fund >npm-install.log 2>&1 || {
+	npm install --ignore-scripts --omit=dev --no-audit --no-fund >npm-install.log 2>&1 || {
 		cat npm-install.log
 		return 1
 	}
@@ -53,10 +100,15 @@ build() {
 		return 1
 	}
 
+	# The addon is a shared object: it must not request a program interpreter, so the
+	# loader flag in the toolchain's link flags is dropped rather than inherited.
+	local pty_ldflags
+	pty_ldflags="$(printf '%s' "$ANDROID_LDFLAGS" | sed 's|-Wl,--dynamic-linker=[^ ]*||')"
+
 	CC="$CC" CXX="$CXX" AR="$AR" \
-		CFLAGS="$ANDROID_CFLAGS -O2 $shim" \
-		CXXFLAGS="$ANDROID_CFLAGS -O2 -fno-rtti -fno-exceptions $shim" \
-		LDFLAGS="$ANDROID_LDFLAGS -L$KODRA_PREFIX/lib" \
+		CFLAGS="$ANDROID_CFLAGS -O2 $shim_flags" \
+		CXXFLAGS="$ANDROID_CFLAGS -O2 -fno-rtti -fno-exceptions $shim_flags" \
+		LDFLAGS="$pty_ldflags -L$KODRA_PREFIX/lib" \
 		./node_modules/.bin/node-gyp rebuild \
 		--nodedir="$nodedir" \
 		--arch=arm64 \
@@ -70,5 +122,6 @@ build() {
 	mkdir -p "$dest/build/Release"
 	cp -a lib package.json "$dest/"
 	cp build/Release/pty.node "$dest/build/Release/pty.node" || return 1
+	ensure_shared_runtime "$dest/build/Release/pty.node" || return 1
 	ci_notice "node-pty" "installed $(file -b "$dest/build/Release/pty.node")"
 }

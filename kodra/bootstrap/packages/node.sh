@@ -198,6 +198,7 @@ STUB
 		return 1
 	fi
 	make install DESTDIR="$KODRA_ROOTFS" || return 1
+	ensure_shared_runtime "$KODRA_ROOTFS$KODRA_PREFIX/bin/node" || return 1
 }
 
 # node_patch_v8_gyp <file> — let the host toolset have V8's wasm trap handler on Android.

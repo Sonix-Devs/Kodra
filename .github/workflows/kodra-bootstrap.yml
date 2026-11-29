@@ -402,6 +402,19 @@ jobs:
           fi
           tail -n 5 "$RUNNER_TEMP/git.log" >> "$GITHUB_STEP_SUMMARY"
 
+      # The node build dominates this job at roughly two hours of compilation, and the
+      # packages after it are quick. Caching the build tree is what makes iterating on
+      # them practical. The key covers every script that decides a flag or a version, so
+      # a hit means the objects were produced by the same recipe the run would execute.
+      - name: Restore the node build
+        if: contains(format(',{0},', env.KODRA_PACKAGES), ',node,')
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build-out/src/node-24.22.1/out
+            build-out/src/node-24.22.1/config.gypi
+          key: node-out-v1-${{ runner.os }}-${{ hashFiles('kodra/bootstrap/packages/node.sh', 'kodra/bootstrap/build.sh', 'kodra/bootstrap/toolchain.sh', 'kodra/bootstrap/lib/*.sh') }}
+
       - name: Build node
         if: contains(format(',{0},', env.KODRA_PACKAGES), ',node,')
         run: |
@@ -416,6 +429,18 @@ jobs:
             exit 1
           fi
           tail -n 5 "$RUNNER_TEMP/node.log" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cache the node build
+        if: contains(format(',{0},', env.KODRA_PACKAGES), ',node,')
+        # A second run with the same key reports that the cache already exists; that is
+        # not a build failure.
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build-out/src/node-24.22.1/out
+            build-out/src/node-24.22.1/config.gypi
+          key: node-out-v1-${{ runner.os }}-${{ hashFiles('kodra/bootstrap/packages/node.sh', 'kodra/bootstrap/build.sh', 'kodra/bootstrap/toolchain.sh', 'kodra/bootstrap/lib/*.sh') }}
 
       - name: Build node-pty
         if: contains(format(',{0},', env.KODRA_PACKAGES), ',node-pty,')

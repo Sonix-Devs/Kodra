@@ -134,7 +134,7 @@ KODRA_PTY_PKG
 		--nodedir="$nodedir" \
 		--arch=arm64 \
 		--release >node-gyp.log 2>&1 || {
-		cat node-gyp.log
+		_node_pty_report node-gyp.log
 		return 1
 	}
 
@@ -145,4 +145,29 @@ KODRA_PTY_PKG
 	cp build/Release/pty.node "$dest/build/Release/pty.node" || return 1
 	ensure_shared_runtime "$dest/build/Release/pty.node" || return 1
 	ci_notice "node-pty" "installed $(file -b "$dest/build/Release/pty.node")"
+}
+
+# _node_pty_report <log> — job logs are not readable from the environment this port is
+# developed in, so a failure has to explain itself through annotations. node-gyp ends
+# its output with its own bookkeeping, which says nothing about the cause; the cause is
+# a gyp complaint, a node-gyp stack message, or a compiler/linker line, so those are
+# what get emitted, as ::error commands that the driver relays verbatim.
+_node_pty_report() {
+	local log="$1" line n=0
+	[ -s "$log" ] || {
+		ci_error "node-pty" "node-gyp produced no output at all"
+		return 0
+	}
+	ci_error "node-pty" "node-gyp failed; $(wc -l <"$log" | tr -d ' ') lines of output"
+	for line in "$(grep -a -m1 'gyp info spawn \S*gyp' "$log" || true)"; do
+		[ -n "$line" ] && ci_error "node-pty" "gyp command: ${line:0:300}"
+	done
+	while IFS= read -r line; do
+		ci_error "node-pty" "${line:0:300}"
+		n=$((n + 1))
+		if [ "$n" -ge 12 ]; then
+			break
+		fi
+	done < <(grep -aE '^gyp: |^gyp ERR! stack|error:|fatal error|undefined reference|cannot find|No such file|^make.*Error' "$log")
+	return 0
 }

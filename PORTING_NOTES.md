@@ -142,6 +142,51 @@ correct ABI note and no glibc symbols, yet could never have run. Only executing
 it caught that, and only a symbol-resolved backtrace (`kodra/bootstrap/lib/where.py`)
 named it.
 
+## 2026-11-28 — node 24.22.1 builds for bionic (bootstrap milestone 2)
+
+**Done (evidence: bootstrap run `46197975247`, step "Build node"):** `node` and `npm`
+are built from the pinned source tarball, installed into the device prefix, and pass the
+recipe's artifact assertion (`bin/node`, `bin/npm`). The build is a cross build with
+`--dest-os=android --dest-cpu=arm64`: 3 200+ translation units, V8 included, every
+object targeting `aarch64-linux-android28` with bionic's libc++.
+
+Building Node for bionic is mostly a matter of telling gyp the truth about two
+toolsets at once — the target (bionic) and the host (the runner) — because Node compiles
+the same source tree for both and shares one `OS` variable between them.
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `non-static data member cannot be constexpr` inside `libc++`'s `unique_ptr.h` | `-isystem <clang resource dir>/include` sorted *ahead* of libc++'s `c++/v1`, so `<cstddef>`'s `#include <stddef.h>` found clang's `stddef.h` instead of libc++'s wrapper. C-only packages never noticed; the first C++ compile did | removed from `ANDROID_CFLAGS` everywhere — `-resource-dir` already points clang at that directory and clang orders it itself |
+| `gyp: Undefined variable android_ndk_path` | `common.gypi` dereferences it whenever `OS=="android"`; `configure` has no option for it | leftover positional arguments are forwarded to gyp verbatim: `-Dandroid_ndk_path=…` |
+| `gyp: name 'host_os' is not defined` | `v8.gyp` branches on `host_os`/`host_arch` for the host toolset and nothing defines them in a Node build | same hook: `-Dhost_os=linux -Dhost_arch=arm64`, derived from `uname` |
+| `gyp: CC_host=clang not found … while trying to load` | `configure` reads toolchain variables from the **environment**; `VAR=value` arguments are treated as gyp files to load | pass `CC`, `CXX`, `AR`, `CC_host`, `CXX_host`, `LINK_host`, `AR_host` through the environment |
+| host tools linked against bionic flags, then `-lgcc` | an exported `CFLAGS`/`LDFLAGS` reaches both toolsets | the Android flags live in wrapper scripts (`node-cc`, `node-cxx`) and the environment stays neutral |
+| `undefined symbol: android_getCpuFeatures` | `deps/zlib/zlib.gyp` defines `ARMV8_OS_ANDROID` and calls the NDK's cpufeatures API, but only `common.gypi`'s include path is added — no implementation. `libandroid.so` is not an answer: those symbols are private system API, dropped for API 29+ | compile the NDK's `sources/android/cpufeatures/cpu-features.c` and put the object on target link lines |
+| `mksnapshot` fails on the same symbol | that gyp file defines `ARMV8_OS_ANDROID` for **every** toolset, with no `_toolset` guard | a three-line stub returning no features, attached to every host link through `LINK_host` |
+| host link: `undefined reference to __atomic_compare_exchange` | V8 uses 16-byte atomics; `clang++` links libgcc, which does not provide them | `-latomic` on host links (the target gets them from compiler-rt) |
+| host link: `trap_handler::TryHandleSignal`, `RegisterDefaultTrapHandler` | V8's header enables the wasm trap handler for a *native* arm64 compiler and excludes only Android **targets**, while the gyp condition supplying those sources lists `OS in "linux mac ios openharmony"` — and `OS` is `android` — so the host toolset never compiled them | the condition also holds for the host toolset on Android; the Android target keeps the handler off, as V8's header intends |
+| target link: `undefined symbol: _Unwind_Backtrace`, `_Unwind_GetIP` | V8 takes stack traces with the LLVM unwinder, which Android does not get from libc | the NDK's `libunwind.a`, passed by absolute path |
+| `UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb7` in `configure` | `configure` is Python and the step has no `LANG`, so `open()` used ASCII | `LC_ALL=C.UTF-8 PYTHONUTF8=1` for `configure` |
+| same error again, after the locale fix | the decode target is the *compiler-version probe*: `configure` runs `<cc> -E -P -x c -` and decodes stdout, and the wrappers classified anything without `-c` as a link, appending linker flags and the cpufeatures object to it | `-E` is a compile |
+
+Three of these are worth remembering beyond Node:
+- `--dest-os=android` is not cosmetic. It sets gyp's `OS` to `android`, which is what
+  makes Node's own dependencies choose their bionic configurations — c-ares, for one,
+  only undefines `HAVE_GETSERVBYPORT_R` in its `config/android/` header, and bionic has
+  no `getservbyport_r`. A `--dest-os=linux` fallback compiles a libc-agnostic tree and
+  fails there.
+- A single `OS` variable means "the platform I am building for" and "the platform I am
+  building on" cannot disagree in gyp, and the host toolset silently inherits the
+  target's conditions. Every host-side fix above exists because of that.
+- `lint.py` now runs in CI, but the diagnostic path that made this port possible is the
+  annotation relay: job logs are unreadable from the development sandbox, so the driver
+  publishes a failing recipe's tail as its own annotations and recipes print a handful
+  of short `node: error:` lines that the driver's window can carry.
+
+**Not proven:** the binary has not run on a device (see milestone 1's limits). The WebAssembly
+trap handler is compiled out on the target — that is V8's own choice for Android, not a
+Kodra decision — so wasm traps take the fallback path there.
+
 ## Stage 1 verification (2026-11-20 → 2026-11-26 complete)
 
 - `pnpm run transpile-client` passed under Node 24.22.1 (11,888 TypeScript files transpiled; 2,422 non-TypeScript resources copied).

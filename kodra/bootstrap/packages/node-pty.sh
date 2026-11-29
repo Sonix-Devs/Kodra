@@ -40,6 +40,24 @@ with open(path, "w", encoding="utf-8") as handle:
 KODRA_PTY_GYP
 		ci_notice "node-pty" "dropped -lutil from binding.gyp: bionic keeps pty helpers in libc"
 	fi
+	# node-pty 1.2.0-beta.18 declares devEngines demanding node>=24 and npm>=11.6.3 with
+	# onFail:error, and npm enforces that for the package it is installing into — the
+	# build host's node and npm only need to be new enough to run node-gyp, and the ABI
+	# that matters comes from the headers. Dropping the field is what lets npm run at
+	# all; every other key is preserved.
+	python3 - "$src/package.json" <<'KODRA_PTY_PKG' || return 1
+import json
+import sys
+
+path = sys.argv[1]
+with open(path, encoding="utf-8") as handle:
+    manifest = json.load(handle)
+if manifest.pop("devEngines", None) is not None:
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, indent=2)
+        handle.write("\n")
+KODRA_PTY_PKG
+	ci_notice "node-pty" "removed devEngines from package.json so npm accepts the build host"
 	# The node recipe extracts into $BUILD_ROOT/src/node-<version>, which leaves the
 	# tarball's own top-level directory inside it; accept either shape rather than
 	# encoding one of them here.
@@ -102,12 +120,15 @@ KODRA_PTY_GYP
 
 	# The addon is a shared object: it must not request a program interpreter, so the
 	# loader flag in the toolchain's link flags is dropped rather than inherited.
+	# Exceptions stay on: node-pty depends on node-addon-api's *_except target, which
+	# defines NAPI_CPP_EXCEPTIONS and compiles throw/catch whether or not the addon wants
+	# them, so -fno-exceptions fails in the first addon-api header.
 	local pty_ldflags
 	pty_ldflags="$(printf '%s' "$ANDROID_LDFLAGS" | sed 's|-Wl,--dynamic-linker=[^ ]*||')"
 
 	CC="$CC" CXX="$CXX" AR="$AR" \
 		CFLAGS="$ANDROID_CFLAGS -O2 $shim_flags" \
-		CXXFLAGS="$ANDROID_CFLAGS -O2 -fno-rtti -fno-exceptions $shim_flags" \
+		CXXFLAGS="$ANDROID_CFLAGS -O2 -fno-rtti $shim_flags" \
 		LDFLAGS="$pty_ldflags -L$KODRA_PREFIX/lib" \
 		./node_modules/.bin/node-gyp rebuild \
 		--nodedir="$nodedir" \

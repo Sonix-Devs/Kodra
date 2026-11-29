@@ -352,7 +352,9 @@ verify() {
 	expect git-roundtrip "first" "$KODRA_PREFIX/bin/bash" -c "$repo_test"
 
 	expect node-version "v24.22.1" "$KODRA_PREFIX/bin/node" --version
-	expect node-arch "arm64 bionic" "$KODRA_PREFIX/bin/node" -e '
+	# process.platform is 'android' because the build passes --dest-os=android, which is
+	# also what makes node's own dependencies pick their bionic configurations.
+	expect node-arch "arm64 android" "$KODRA_PREFIX/bin/node" -e '
 	  const { versions, platform, arch } = process;
 	  console.log(`${arch} ${platform} uv=${versions.uv} v8=${versions.v8}`);
 	'

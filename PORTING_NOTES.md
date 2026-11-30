@@ -447,3 +447,24 @@ digest. A payload small enough for one part simply produces one.
 
 What this does not prove: install-time behaviour on a device — the unpack still has to be
 driven by the app, and that needs a device or the emulator step that does not exist yet.
+
+## 2026-11-27 — the chroot's prefix is a mount, and the smoke test has to survive its absence
+
+The first two Android-userland smoke runs failed on their first line:
+`no bionic node at /data/data/dev.sonixdevs.kodra/files/usr/bin/node`. The payload was not at
+fault. The step's own listing settled it:
+
+```
+host prefix build-out/rootfs/data/data/dev.sonixdevs.kodra/files/usr: bin etc include lib …
+prefix carries bin/node (56758432 bytes)
+```
+
+`android-runtime.sh install` bind-mounts the rootfs's `files/` into the chroot. When that
+mount is not in place, every device path inside the chroot is an empty directory — the file
+is on the host and invisible to the thing under test. The step now reports which case it is
+in, and copies the prefix into the chroot when the mount is missing, so the smoke test
+measures the payload rather than the mount.
+
+`continue-on-error: true` also meant the *step conclusion* read `success` while the step had
+failed: only the annotations showed it. That is why every claim in this repository's status
+tables names an annotation or a run id rather than "the job is green".

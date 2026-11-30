@@ -409,3 +409,19 @@ The answers below resolve the open product/distribution questions. Stage 1 has b
 3. Confirmed `https://github.com/Sonix-Devs/Kodra` as the canonical product-link URL. No client ID, keystore, OAuth secret, Discord ID or SDK file is needed at Stage 0; request these only at their relevant gates.
 
 - Owner decision 2026-11-27: applicationId is `dev.sonixdevs.kodra`; canonical repository is https://github.com/Sonix-Devs/Kodra. CI uses Android 35, Gradle 8.9, android-actions/setup-android@v4.0.4.
+
+## 2026-11-27 — GitHub sign-in belongs to an extension, not to the desktop
+
+| Question | Decision | Why |
+| --- | --- | --- |
+| Where does the `github` provider come from? | `kodra/extensions/kodra-github-auth`, a workspace extension shipped inside the REH payload | The Accounts menu, the Git extension and every GitHub-aware extension ask for the provider id `github`. Only an extension can register one. |
+| What happens to the upstream `github-authentication` extension? | It is deleted from the payload by the staging script | It registers the same id. Two registrations would make the winner depend on scan order, and the upstream one cannot reach the Keystore. |
+| How does the extension get a token? | `token` / `signin` / `signedin` operations on the loopback credential channel | The channel already hands the same token to `git`. Anything that can read the 0600 secret runs as the app's UID and could obtain the token from the helper anyway; refusing the extension host would only mean no extension could call the GitHub API. |
+| Where is the token? | Only as Keystore AES-GCM ciphertext plus its IV | A fork without a native keyring would put a SecretStorage token in a plain file. |
+| Who shows the first-run dialog? | `kodra/extensions/kodra-welcome`, modal, two buttons | The upstream welcome page tours desktop features. No Google/Apple/Microsoft entries: they need OAuth clients this fork does not have. |
+| Which upstream files changed? | None for this feature | The payload carries the extensions, the server exports `KODRA_PREFIX`, and the app answers three more operations on a channel it already served. The patch list stays limited to build/product integration. |
+
+What this does not prove: a real Device Flow against github.com needs
+`github.oauth.clientId` in `local.properties` (or `GITHUB_OAUTH_CLIENT_ID` in CI). Without
+it, `signin` answers `error no GitHub OAuth client id…`, the dialog says so, and nothing
+else in the build depends on the provider — that is the Blocked-on-owner part.

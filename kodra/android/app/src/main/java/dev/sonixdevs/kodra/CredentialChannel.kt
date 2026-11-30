@@ -25,6 +25,20 @@ import java.security.SecureRandom
  *
  *   client: "get\n<secret>\n"   (or "store\n…" / "erase\n…", answered with "ok\n")
  *   server: "username=<u>\npassword=<p>\n"  or  "error <reason>\n"
+ *
+ * The workbench's own `github` authentication provider needs the token as a value rather
+ * than as a git credential, and needs to be able to start a sign-in. Two more operations
+ * exist for it, gated by the same secret:
+ *
+ *   "token\n<secret>\n"   → "token=<t>\n"                 (raw access token)
+ *   "signin\n<secret>\n"  → "status=started\n"            (starts the Device Flow)
+ *   "signedin\n<secret>\n" → "status=signedin|signedout\n"
+ *
+ * Returning the token over this channel is not a widening of the trust boundary: anything
+ * that can read the secret — a terminal in the workbench, the extension host, the
+ * credential helper — runs as the app's UID and could already extract the token by running
+ * the helper. Withholding it from the extension host would only mean no extension could
+ * ever make an authenticated GitHub API call.
  */
 class CredentialChannel(private val context: Context) {
     private var socket: ServerSocket? = null
@@ -80,6 +94,22 @@ class CredentialChannel(private val context: Context) {
                     writer.write("ok\n")
                 }
                 op == "store" -> writer.write("ok\n")
+                op == "token" -> {
+                    val token = GithubAuth.loadToken(context)
+                    writer.write(if (token == null) "error no token: sign in to GitHub in Kodra\n" else "token=$token\n")
+                }
+                op == "signedin" -> writer.write(
+                    if (GithubAuth.loadToken(context) != null) "status=signedin\n" else "status=signedout\n"
+                )
+                op == "signin" -> {
+                    val clientId = GithubAuth.getClientId(context)
+                    if (clientId == null) {
+                        writer.write("error no GitHub OAuth client id: set github.oauth.clientId and rebuild\n")
+                    } else {
+                        DeviceAuthFlow.start(context, clientId)
+                        writer.write("status=started\n")
+                    }
+                }
                 op == "get" -> {
                     val token = GithubAuth.loadToken(context)
                     writer.write(

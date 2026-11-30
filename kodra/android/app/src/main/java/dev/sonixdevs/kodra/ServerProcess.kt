@@ -59,6 +59,9 @@ class ServerProcess(private val context: Context) {
                 else environment()[name] = value
             }
             environment()["NODE_PATH"] = "${layout.prefix.absolutePath}/lib/node_modules"
+            // Kodra's own extensions (the `github` auth provider, the first-run dialog) find
+            // the prefix through this rather than guessing it from HOME.
+            environment()["KODRA_PREFIX"] = layout.prefix.absolutePath
             directory(layout.home)
             redirectErrorStream(true)
         }

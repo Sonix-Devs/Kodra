@@ -159,6 +159,26 @@ note "node-pty: bionic pty.node installed into the REH package"
 native_modules="$(cd "$reh_dir" && find . -path ./node_modules/.cache -prune -o -name '*.node' -print | sort)"
 printf '%s\n' "$native_modules" | sed 's/^/stage-apk-payload: native module /' >&2
 
+# Kodra's own extensions ride in the payload: the `github` authentication provider and the
+# first-run dialog are part of the build, not user state, so they belong to the REH tree
+# that the digest covers. The upstream GitHub authentication extension is removed in the
+# same breath — it registers the same `github` provider id, and which one wins would depend
+# on scan order.
+kodra_extensions="$(cd "$(dirname "$0")/../.." && pwd)/kodra/extensions"
+if [ -d "$kodra_extensions" ]; then
+	mkdir -p "$reh_dir/extensions"
+	for ext in "$kodra_extensions"/*/; do
+		[ -d "$ext" ] || continue
+		name="$(basename "$ext")"
+		rm -rf "${reh_dir:?}/extensions/$name"
+		cp -a "$ext" "$reh_dir/extensions/$name"
+	done
+	note "kodra extensions in the payload: $(ls "$reh_dir/extensions" | tr '\n' ' ')"
+else
+	note "warning: $kodra_extensions is missing; the payload carries no Kodra extensions"
+fi
+rm -rf "${reh_dir:?}/extensions/github-authentication"
+
 # One container format for both payloads: same extractor, same verification path.
 # A payload larger than 90 MiB is split: AAPT2 silently dropped a 213 MB asset from the
 # APK, and parts of a comfortable size are the shape that survives packaging.

@@ -91,3 +91,21 @@ Requested: port 5.9.2's logic unchanged and replace only the transport.
 - **License**: the extension is MIT at that tag; the Social SDK is not redistributable
   under that licence and is therefore never committed — it is injected at build time from
   the owner's drop, like the keystore.
+
+## Kodra's own built-in extensions
+
+Two extensions are part of the payload rather than installed from anywhere. Both live in
+`kodra/extensions/` and are copied into the REH tree by `build/kodra/stage-apk-payload.sh`,
+so the digest in `bundle-manifest.properties` covers them.
+
+| Extension | What it does | Why it is an extension |
+| --- | --- | --- |
+| `kodra-github-auth` | Registers the `github` authentication provider and the commands `kodra.github.signIn` / `kodra.github.signOut`. Sign-in runs the app's OAuth Device Flow; the token stays in the Android Keystore and is fetched over the app's loopback credential channel. | The Accounts menu and every GitHub-aware extension look up the provider id `github`. The upstream `github-authentication` extension registers the same id, so it is deleted from the payload; two providers with one id would make the winner depend on scan order. |
+| `kodra-welcome` | The first-run modal: **Continue with GitHub** or **Continue Without Signing In**, remembered in global state. | The upstream welcome page tours desktop features; a dialog with two real options is what a phone needs. No Google, Apple or Microsoft entries: they need OAuth clients this fork does not have, and a dead button is worse than no button. |
+
+The credential channel is `$PREFIX/etc/kodra/credential-port` + `credential-secret`
+(64 hex, 0600). Operations: `get` (git credential), `store`, `erase`, `token`, `signin`,
+`signedin`. Everything is refused without the secret, so only processes running as the
+app's UID can use it — which is the same trust boundary as the terminal the workbench
+already offers.
+

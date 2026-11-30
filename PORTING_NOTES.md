@@ -230,6 +230,37 @@ load time:
 out on the target — V8's own choice for Android, not a Kodra decision — so wasm traps
 take the fallback path there.
 
+## 2026-11-30 — the APK carries the userland; decisions made while wiring it
+
+The payload that milestone 2 produced is now inside the APK, and the app installs it with
+a digest check before the server ever starts. Decisions that are not obvious from the code:
+
+| Question | Decision | Why |
+| --- | --- | --- |
+| Where do the artifacts come from? | CI pulls the newest live `kodra-bootstrap-aarch64` and `vscode-reh-web-linux-arm64` artifacts through the API (`build/kodra/stage-apk-payload.sh`) | A 2.5-hour bootstrap build inside every APK run would make the fast loop slow for no benefit; the artifacts are already digest-pinned at build time and the APK re-verifies them at install time |
+| One container format? | Both payloads are `.tar.gz`, extracted by `bundle/TarGz.kt` | The bootstrap artifact is a zip of the prefix and the REH artifact a directory; converting both to tar gives one extractor, and that extractor restores the executable bit and refuses `..`/absolute paths, which a zip helper does not |
+| Where is the token check? | Installer streams each archive to staging while hashing, and compares size *and* digest before extracting | A partially written archive that is extracted is worse than none: the server starts, finds a program it cannot exec, and reports something unrelated |
+| What re-installs? | A marker holding `appVersion+bundleVersion` | A new APK must reinstall over the old prefix; a relaunch must not pay 260 MB again |
+| node-pty? | The glibc prebuilds are deleted and the bionic `pty.node` is installed into the REH package at staging time | The REH package is built on a glibc runner; its node-pty can never load on bionic |
+| Extensions directory? | `filesDir/extensions`, not inside the unpacked REH tree | Otherwise a runtime upgrade deletes everything the user installed |
+| Which dialogs? | Open File/Open Folder: Android picker. Save As/Select Folder/Git Clone: the workbench's own dialog (`window.dialogStyle: custom`, `files.simpleDialog.enable`) | A server process cannot drive a native Android dialog, and SAF only speaks over Intents |
+| Where is the git token? | Never on disk. `git-credential-kodra` (node) connects to a loopback channel in the app process, proves it read a 0600 secret written every launch, and receives the Keystore-held token | A shell script cannot open the Android Keystore, and a plaintext token file is exactly what must not exist |
+| Settings? | `docs/sample-settings.json` copied byte for byte, only when absent, never filtered | The file is JSONC with comments and keys for extensions that are not installed; both must survive a round-trip |
+| Touch? | Pinch zoom on; a secondary-click key plus long-press on the extra-keys row dispatches a real `contextmenu` event | WebView has no API that produces a secondary click, and a long-press inside the page is text selection |
+
+Deviations from desktop that are now documented rather than surprising:
+
+- `process.platform` is `android`, so anything that branches on it behaves as Android.
+- The workbench's own dialogs replace native ones for everything except Open File/Folder.
+- Extensions that ship native binaries (Biome, Python's Pylance, cpptools) are either
+  rebuilt for bionic or replaced; see `docs/EXTENSIONS.md`. None is bundled yet.
+- The terminal's default profile is pinned to `bash` from the prefix via `SHELL`.
+
+### What this does not prove
+
+The APK has not been installed on a device. `docs/DEVICE_TEST.md` is the checklist that
+turns the claims above into evidence, one numbered step at a time.
+
 ## Stage 1 verification (2026-11-20 → 2026-11-26 complete)
 
 - `pnpm run transpile-client` passed under Node 24.22.1 (11,888 TypeScript files transpiled; 2,422 non-TypeScript resources copied).

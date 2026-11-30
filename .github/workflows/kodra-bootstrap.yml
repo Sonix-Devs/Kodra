@@ -26,6 +26,13 @@ on:
       - "kodra/bootstrap/**"
       - ".github/workflows/kodra-bootstrap.yml"
 
+# Only one bootstrap at a time. A run takes about two and a half hours and every push to a
+# branch that touches this directory would otherwise start another one; queued runs then
+# compete for the arm runners and the artifact this branch needs is the oldest one.
+concurrency:
+  group: kodra-bootstrap
+  cancel-in-progress: false
+
 permissions:
   contents: read
 

@@ -48,9 +48,23 @@ mkdir -p "$work" "$assets"
 # The newest live artifact with this name, as "<id> <workflow-run-id>". Kept as one
 # helper returning a string: `read` on an empty result would abort the script under -e,
 # which is exactly how the first version of this step failed.
+# Only artifacts whose producing run succeeded are candidates. A cancelled or failed run can
+# still have uploaded one — a cancelled bootstrap run yielded a half-written zip whose
+# missing bin/node failed staging an hour later, with nothing in the log to say why.
 latest_artifact() {
-	gh api "repos/$repo/actions/artifacts?name=$1&per_page=50" \
-		--jq '[.artifacts[] | select(.expired|not)][0] | "\(.id) \(.workflow_run.id)"' 2>/dev/null || true
+	local name="$1" id run conclusion
+	# shellcheck disable=SC2046
+	for pair in $(gh api "repos/$repo/actions/artifacts?name=$name&per_page=50" \
+		--jq '.artifacts[] | select(.expired|not) | "\(.id):\(.workflow_run.id)"' 2>/dev/null); do
+		id="${pair%%:*}"
+		run="${pair##*:}"
+		conclusion="$(gh api "repos/$repo/actions/runs/$run" --jq '.conclusion' 2>/dev/null || true)"
+		if [ "$conclusion" = "success" ]; then
+			printf '%s %s' "$id" "$run"
+			return 0
+		fi
+		note "skipping artifact $id: its run $run concluded '$conclusion'"
+	done
 }
 
 resolve() { # name, pinned-id -> "id run"
@@ -113,9 +127,18 @@ if [ -n "$nested_zip" ]; then
 fi
 
 # The bootstrap artifact is a zip of the prefix root; the REH artifact is a directory
-# upload, so its own name is the top level inside the zip.
+# upload, so its own name is the top level inside the zip. The unwrap can leave one more
+# level of directory around the prefix, so the prefix is located by its node binary rather
+# than assumed.
 prefix="$work/bootstrap"
-[ -f "$prefix/bin/node" ] || prefix="$work/bootstrap-prefix"
+if [ ! -d "$prefix/bin" ]; then
+	# shellcheck disable=SC2012
+	node_bin="$(find "$work" -maxdepth 4 -type f -path '*/bin/node' -print 2>/dev/null | awk 'NR==1')"
+	if [ -n "$node_bin" ]; then
+		prefix="$(dirname "$(dirname "$node_bin")")"
+		note "prefix located at ${prefix#"$work"/}"
+	fi
+fi
 # The REH artifact is a directory upload, so the package sits at whatever depth
 # upload-artifact chose; locate the entry point instead of assuming one.
 reh_main="$(find "$work/reh" -maxdepth 6 -type f -name server-main.js -path '*/out/*' -print -quit 2>/dev/null || true)"

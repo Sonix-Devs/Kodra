@@ -58,6 +58,27 @@
       "why": "clangd speaks LSP to the clangd binary from the bootstrap; no cpptools binaries.",
       "sha256": "7137240a84b7948b07f58cd99b3d1961f5e6223e92641521ce422588f422c42a",
       "size": 638869
+    },
+    {
+      "id": "usernamehw.errorlens",
+      "repo": "usernamehw/vscode-error-lens",
+      "tag": "v3.29.0",
+      "license": "MIT",
+      "build": {
+        "commands": [
+          "npm run vscode:prepublish"
+        ],
+        "keep": [
+          "package.json",
+          "dist",
+          "README.md",
+          "LICENSE",
+          "img",
+          "docs"
+        ]
+      },
+      "why": "Inline diagnostics; pure JavaScript after its own webpack build.",
+      "sha256": "09fbd047395081c12f1044128e31cda3918186b2de4f171bbbe69aee5e671fd1"
     }
   ]
 }

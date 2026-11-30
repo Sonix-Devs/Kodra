@@ -107,15 +107,22 @@ was installed in `extensions-manifest.properties`. The payload digest covers the
 | `ritwickdey.LiveServer` | `5.7.10` | MIT | pinned, fetched in CI |
 | `golang.go` | `v0.58.0` | MIT | pinned, fetched in CI |
 | `llvm-vs-code-extensions.vscode-clangd` | `0.6.0` | MIT | pinned, fetched in CI |
+| `usernamehw.errorlens` | `v3.29.0` | MIT | pinned, **built from source** (`npm ci` + webpack), entry `dist/extension.js` checked |
 
 Digests are pinned on the second run: the releases are served from a CDN host this
 development environment cannot reach, so the first CI run reports each digest as an
 annotation (`unpinned digest for …`) and the next commit copies it into the pin file. Until
 then the tag is the pin and the payload manifest records the digest that was installed.
 
-Still to do, in the owner's order: Error Lens, Biome, Draw.io (GPL-3.0, licence review
-first), Python + debugpy + python-envs (basedpyright, not Pylance), Docker, anycode, and
-Discord — these publish no release asset, so each needs a pinned source build.
+Extensions that publish no release asset are built from their pinned source tarball: the
+fetcher downloads `codeload.github.com/<repo>/tar.gz/<tag>`, checks the digest, runs the
+build commands the extension declares, prunes dev dependencies, copies the files the pin
+lists as `keep`, and fails unless the declared entry point exists afterwards.
+
+Still to do: Biome (`v3.8.1`, source build — its package.json has no prepublish step yet to
+verify), Draw.io (`GPL-3.0`, needs a licence review before it can ship), the Python family
+(`vscode-python` + debugpy + python-envs, with basedpyright instead of Pylance), Docker,
+anycode, and Discord — the last two also need the owner for an application id.
 
 ## Kodra's own built-in extensions
 

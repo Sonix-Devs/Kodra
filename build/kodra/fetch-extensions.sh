@@ -35,18 +35,108 @@ fail() {
 
 [ -f "$pins" ] || fail "no pin file at $pins"
 
-# One JSON object per line, so bash never needs a JSON parser.
+# One record per line, so bash never needs a JSON parser. A source build has no asset and
+# carries its build commands and the files worth keeping. The separator is a unit separator
+# and not a tab: IFS treats a tab as whitespace, so `read` would collapse the empty fields a
+# source build has, shifting every value one column to the left.
 python3 - "$pins" <<'PY' >"$work/pins.txt"
 import json, sys
 doc = json.load(open(sys.argv[1]))
 for e in doc["extensions"]:
-    print("\t".join([e["id"], e["repo"], e["tag"], e["asset"], e.get("license", ""), e.get("sha256", "")]))
+    build = e.get("build")
+    print("\x1f".join([
+        e["id"], e["repo"], e["tag"], e.get("asset", ""), e.get("license", ""), e.get("sha256", ""),
+        e.get("source") or e.get("asset") or "",
+        "|".join(build["commands"]) if build else "",
+        ",".join(build.get("keep", [])) if build else "",
+    ]))
 PY
 
 count=0
-while IFS=$'\t' read -r id repo tag asset license want_sha; do
+while IFS=$'\x1f' read -r id repo tag asset license want_sha source_file build_commands keep; do
 	[ -n "$id" ] || continue
 	count=$((count + 1))
+
+	# --- source build: a pinned tag with no release asset -------------------------------
+	# Nothing from the Marketplace, and nothing from a release that does not exist: the
+	# tag's own tree is fetched, built with the scripts it declares, and the result is the
+	# extension directory. `keep` names what survives, so a 200 MB checkout of sources does
+	# not end up in the payload.
+	if [ -n "$build_commands" ]; then
+		tarball="$work/$id.tar.gz"
+		if [ ! -f "$tarball" ]; then
+			curl -fsSL --retry 3 --retry-delay 2 -o "$tarball.part" \
+				"https://codeload.github.com/$repo/tar.gz/$tag" || fail "$id: could not fetch $repo@$tag"
+			mv "$tarball.part" "$tarball"
+		fi
+		got_sha="$(sha256sum "$tarball" | cut -d' ' -f1)"
+		if [ -n "$want_sha" ]; then
+			[ "$got_sha" = "$want_sha" ] || fail "$id: source tarball sha256 is $got_sha, pinned $want_sha"
+		else
+			annotate "unpinned digest for $id $tag source: $got_sha — add it to kodra/extensions/pinned.json"
+		fi
+
+		tree="$work/tree-$count"
+		rm -rf "$tree" && mkdir -p "$tree"
+		tar -xzf "$tarball" -C "$tree" --strip-components=1 || fail "$id: tarball is not readable"
+		declared="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("license",""))' "$tree/package.json")"
+		[ -n "$declared" ] || fail "$id: package.json declares no license"
+		case "${declared,,}" in "${license,,}") ;; *) fail "$id: declares '$declared', pinned '$license'" ;; esac
+
+		pushd "$tree" >/dev/null
+		if [ -f package-lock.json ]; then
+			npm ci --no-audit --no-fund --loglevel=error || fail "$id: npm ci failed"
+		else
+			npm install --no-audit --no-fund --loglevel=error || fail "$id: npm install failed"
+		fi
+		# Split on newlines, not on spaces: a build command is a shell command line
+		# (`npm run vscode:prepublish`), and word splitting would turn it into three.
+		while IFS= read -r command; do
+			[ -n "$command" ] || continue
+			note "$id: $command"
+			eval "$command" || fail "$id: '$command' failed"
+			# The trailing newline matters: `read` reports EOF for a last line without one and
+			# the loop skips that line entirely — which silently skipped the only command.
+		done < <(printf '%s\n' "$build_commands" | tr '|' '\n')
+		npm prune --omit=dev --no-audit --no-fund --loglevel=error || true
+		popd >/dev/null
+
+		target="$out/$id"
+		rm -rf "$target" && mkdir -p "$target"
+		# keep is a comma-separated list of globs, relative to the built tree.
+		IFS=',' read -r -a globs <<<"$keep"
+		for glob in "${globs[@]}"; do
+			[ -n "$glob" ] || continue
+			# shellcheck disable=SC2086
+			for item in "$tree"/$glob; do
+				[ -e "$item" ] || continue
+				cp -a "$item" "$target/"
+			done
+		done
+		# The entry point must exist after the build, or the extension would fail to load on
+		# the device with nothing in the log to say why.
+		main="$(python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d.get("main") or d.get("browser") or "")' "$target/package.json")"
+		entry="${main#./}"
+		entry="${entry%.js}"
+		[ -n "$main" ] || fail "$id: package.json declares no entry point"
+		{ [ -f "$target/$entry.js" ] || [ -f "$target/$entry" ]; } ||
+			fail "$id: built tree has no $main"
+		rm -f "$tarball"
+
+		{
+			echo "extension.$count.id=$id"
+			echo "extension.$count.version=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$target/package.json")"
+			echo "extension.$count.repo=$repo"
+			echo "extension.$count.tag=$tag"
+			echo "extension.$count.asset=(source)"
+			echo "extension.$count.sha256=$got_sha"
+			echo "extension.$count.size=$(du -sb "$target" | cut -f1)"
+			echo "extension.$count.license=$declared"
+		} >>"$work/manifest.properties"
+		annotate "$id built from $repo@$tag ($declared), entry $main"
+		continue
+	fi
+
 	vsix="$work/$asset"
 	if [ ! -f "$vsix" ]; then
 		if [ -n "${KODRA_EXTENSIONS_OFFLINE:-}" ] && [ -f "$KODRA_EXTENSIONS_OFFLINE/$asset" ]; then

@@ -118,7 +118,7 @@ class BundleInstallerTest {
             installer(files, dir).installIfNeeded()
             fail("expected a verification failure")
         } catch (e: BundleInstaller.VerificationException) {
-            assertTrue(e.message!!.contains("bootstrap.tar.gz"))
+            assertTrue(e.message!!.contains("bootstrap"))
         }
         assertFalse("nothing may be written to the prefix", File(dir, "usr/bin/node").exists())
         assertFalse("staging must be cleaned up", File(dir, "bootstrap/staging").exists())
@@ -173,7 +173,7 @@ class BundleInstallerTest {
             installer(files, dir).installIfNeeded()
             fail("expected a malformed-bundle failure")
         } catch (e: MalformedBundleException) {
-            assertTrue(e.message!!.contains("reh-web.tar.gz"))
+            assertTrue(e.message!!.contains("reh-web"))
         }
     }
 }

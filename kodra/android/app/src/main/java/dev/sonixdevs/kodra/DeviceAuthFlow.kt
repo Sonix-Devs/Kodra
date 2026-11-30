@@ -48,7 +48,7 @@ object DeviceAuthFlow {
         val o = JSONObject(json)
         return DeviceCode(
             o.getString("device_code"), o.getString("user_code"),
-            o.getString("verification_uri"), o.optString("verification_uri_complete", null),
+            o.getString("verification_uri"), o.optString("verification_uri_complete").ifEmpty { null },
             o.optLong("interval", 5), o.optLong("expires_in", 900)
         )
     }

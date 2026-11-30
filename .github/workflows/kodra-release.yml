@@ -24,7 +24,13 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: kodra/android
+          # The release APK must carry the same payload the debug build does, so the
+          # staging script and the pinned extensions have to be in the checkout.
+          sparse-checkout: |
+            kodra/android
+            kodra/extensions
+            build/kodra
+            docs
 
       - name: Set up Java 17
         uses: actions/setup-java@v6.1.0
@@ -53,6 +59,15 @@ jobs:
           echo "$KODRA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/kodra-release.jks"
           test -s "$RUNNER_TEMP/kodra-release.jks"
           echo "KODRA_KEYSTORE=$RUNNER_TEMP/kodra-release.jks" >> "$GITHUB_ENV"
+
+      - name: Stage the bootstrap payload into the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KODRA_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          bash build/kodra/stage-apk-payload.sh kodra/android/app/src/main/assets
+          cp docs/sample-settings.json kodra/android/app/src/main/assets/settings.json
 
       - name: Assemble release APK
         working-directory: kodra/android
@@ -83,6 +98,12 @@ jobs:
             escaped="${escaped//$'\r'/'%0D'}"
             echo "::error title=Gradle release::${escaped}"
           done
+
+      - name: Verify the APK carries the payload
+        run: |
+          bash build/kodra/verify-apk-payload.sh \
+            kodra/android/app/build/outputs/apk/release/app-release.apk \
+            kodra/android/app/src/main/assets
 
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v7.0.2

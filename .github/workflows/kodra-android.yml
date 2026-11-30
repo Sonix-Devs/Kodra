@@ -161,57 +161,12 @@ jobs:
 
       - name: Verify the APK carries the payload
         run: |
-          set -euo pipefail
-          apk="$(ls kodra/android/app/build/outputs/apk/debug/app-debug.apk)"
-          manifest="kodra/android/app/src/main/assets/bundle-manifest.properties"
-          echo "apk: $apk ($(stat -c %s "$apk") bytes)" | tee -a "$GITHUB_STEP_SUMMARY"
-
-          # Extract what actually went into the APK — not what is on disk — and check the
-          # payload the same way the installer will: concatenate the parts in order, then
-          # compare length and digest. A file that AAPT dropped fails here rather than on a
-          # device that shows "bootstrap missing".
-          # What the payload looks like on disk and what the APK actually contains. These
-          # two listings are the evidence for every "the file is there but the APK is empty"
-          # report: without them the failure message is the only clue.
-          echo "::notice title=payload-on-disk::$(ls -l kodra/android/app/src/main/assets | tr '\n' ';' | cut -c1-900)"
-          echo "::notice title=apk-size::$(stat -c %s "$apk") bytes"
-          echo "::notice title=apk-assets::$(unzip -l "$apk" | awk '$4 ~ /^assets\// {printf "%s(%s) ", $4, $1}' | cut -c1-900)"
-          echo "::notice title=merged-assets::$(ls -l kodra/android/app/build/intermediates/assets/debug/mergeDebugAssets 2>/dev/null | tr '\n' ';' | cut -c1-900)"
-
-          work="$RUNNER_TEMP/apk-payload"
-          rm -rf "$work" && mkdir -p "$work"
-          unzip -q -o "$apk" 'assets/*' -d "$work"
-          ls -la "$work/assets" | tee -a "$GITHUB_STEP_SUMMARY"
-
-          for payload in bootstrap reh-web; do
-            want_sha="$(grep "^payload.$payload.sha256=" "$manifest" | cut -d= -f2)"
-            want_size="$(grep "^payload.$payload.size=" "$manifest" | cut -d= -f2)"
-            parts="$(grep "^payload.$payload.part." "$manifest" | sort -t. -k4,4n | cut -d= -f2)"
-            [ -n "$parts" ] || { echo "::error title=APK payload::$payload lists no parts"; exit 1; }
-            : >"$work/$payload.joined"
-            for part in $parts; do
-              src="$work/assets/$part"
-              if [ ! -f "$src" ]; then
-                echo "::error title=APK payload::$part is not in the APK"
-                echo "entries present:" | tee -a "$GITHUB_STEP_SUMMARY"
-                ls -la "$work/assets" | tee -a "$GITHUB_STEP_SUMMARY"
-                exit 1
-              fi
-              cat "$src" >>"$work/$payload.joined"
-            done
-            got_size="$(stat -c %s "$work/$payload.joined")"
-            got_sha="$(sha256sum "$work/$payload.joined" | cut -d' ' -f1)"
-            if [ "$got_size" != "$want_size" ]; then
-              echo "::error title=APK payload::$payload is $got_size bytes, manifest says $want_size"
-              exit 1
-            fi
-            if [ "$got_sha" != "$want_sha" ]; then
-              echo "::error title=APK payload::$payload sha256 is $got_sha, manifest says $want_sha"
-              exit 1
-            fi
-            echo "$payload: $got_size bytes over $(echo "$parts" | wc -l) part(s), digest matches" \
-              | tee -a "$GITHUB_STEP_SUMMARY"
-          done
+          # The check lives in a script because the release workflow performs exactly the
+          # same one; two copies would drift, and this is the check that catches an APK
+          # which silently lost its payload.
+          bash build/kodra/verify-apk-payload.sh \
+            kodra/android/app/build/outputs/apk/debug/app-debug.apk \
+            kodra/android/app/src/main/assets
 
       - name: Upload APK
         uses: actions/upload-artifact@v7.0.2

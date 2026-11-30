@@ -18,10 +18,19 @@ Target: GitHub Releases **only** (no Play Store), `targetSdk 28` per owner decis
 
 `.github/workflows/kodra-release.yml` triggers on `v*.*.*` tags:
 
-1. Checkout + Java 17 + Android SDK + Gradle 8.7 wrapper generation
+1. Checkout (`kodra/android`, `kodra/extensions`, `build/kodra`, `docs`) + Java 17 + Android SDK + Gradle 8.9
 2. Restore keystore from `secrets.KODRA_KEYSTORE_BASE64` to `~/.keystore/kodra-release.jks`
-3. `gradlew :app:assembleRelease` (uses `KODRA_KEYSTORE_PASSWORD`, `KODRA_KEY_ALIAS`, `KODRA_KEY_PASSWORD`)
-4. Upload artifact `kodra-release-apk` + `softprops/action-gh-release` creates GitHub Release
+3. Stage the payload (`build/kodra/stage-apk-payload.sh`) — the release APK carries the same
+   bootstrap prefix, pruned REH package, pinned extensions and `docs/sample-settings.json` as
+   the debug APK
+4. `gradle :app:assembleRelease` (uses `KODRA_KEYSTORE_PASSWORD`, `KODRA_KEY_ALIAS`, `KODRA_KEY_PASSWORD`)
+5. `build/kodra/verify-apk-payload.sh` — the same check the debug build runs, read back from
+   the APK, so a release that lost its payload cannot be published
+6. Upload artifact `kodra-release-apk` + `softprops/action-gh-release` creates GitHub Release
+
+Any `v*.*.*` tag therefore publishes an APK that has been verified to carry the payload. If
+the keystore secret is missing the job stops at step 2 with a `Missing keystore` annotation —
+an unsigned release APK cannot replace an installed one, so it is never produced.
 
 ## Device verification checklist (must be evidenced on device, not claimed)
 

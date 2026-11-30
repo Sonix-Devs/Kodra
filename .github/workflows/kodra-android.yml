@@ -16,6 +16,10 @@ permissions:
   # The payload comes from the bootstrap and REH workflows' artifacts, so a build of
   # this workflow can assemble the one APK that carries everything.
   actions: read
+  # Failures of the staging step are relayed as a PR comment: the job log is served from
+  # blob storage, which the environment this port is developed in cannot read, so the
+  # comment is the only channel that survives.
+  pull-requests: write
 
 jobs:
   lint-and-build:
@@ -61,6 +65,23 @@ jobs:
             exit 1
           fi
           bash build/kodra/stage-apk-payload.sh kodra/android/app/src/main/assets
+
+      - name: Report staging failure on the pull request
+        if: failure() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          log="${RUNNER_TEMP}/kodra-stage-apk.log"
+          [ -s "$log" ] || { echo "no staging log was written"; exit 0; }
+          {
+            echo "<!-- kodra-stage-failure -->"
+            echo "**Payload staging failed** (\`${{ github.sha }}\`)"
+            echo
+            echo '```text'
+            tail -n 40 "$log"
+            echo '```'
+          } > "$RUNNER_TEMP/comment.md"
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file "$RUNNER_TEMP/comment.md"
 
       - name: Unit-test the bundle installer
         working-directory: kodra/android

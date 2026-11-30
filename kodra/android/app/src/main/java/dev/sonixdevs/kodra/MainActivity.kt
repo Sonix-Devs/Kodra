@@ -1,21 +1,28 @@
 package dev.sonixdevs.kodra
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
 import android.content.ServiceConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
@@ -36,6 +43,21 @@ class MainActivity : AppCompatActivity() {
     private var webView: WebView? = null
     private var localBinder: KodraService.LocalBinder? = null
     private var pendingLoad = false
+
+    /** First-run screen: shown until the workbench has painted once. */
+    private var progressOverlay: View? = null
+    private var progressLabel: TextView? = null
+    private var progressBar: ProgressBar? = null
+
+    private val progressReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != KodraService.ACTION_PROGRESS) return
+            showProgress(
+                intent.getStringExtra(KodraService.EXTRA_PHASE) ?: "starting",
+                intent.getIntExtra(KodraService.EXTRA_PERCENT, 0),
+            )
+        }
+    }
 
     private lateinit var filePicker: FilePickerBridge
     private lateinit var permissionHandler: PermissionHandler
@@ -103,6 +125,10 @@ class MainActivity : AppCompatActivity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { gravity = android.view.Gravity.BOTTOM }
             )
+            addView(buildProgressOverlay(), FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            ))
         }
         setContentView(container)
 
@@ -133,7 +159,66 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        // The service may already be mid-install when the activity appears, so bind to its
+        // progress stream rather than relying on having seen the first broadcast.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(progressReceiver, IntentFilter(KodraService.ACTION_PROGRESS), Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(progressReceiver, IntentFilter(KodraService.ACTION_PROGRESS))
+        }
         if (webView?.url == null) maybeLoad()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        showProgress("starting server", progressBar?.progress ?: 0)
+    }
+
+    override fun onStop() {
+        runCatching { unregisterReceiver(progressReceiver) }
+        super.onStop()
+    }
+
+    /**
+     * The overlay is a plain view rather than a dialog so it cannot be dismissed: on a
+     * blank first launch there is nothing behind it to interact with, and the click that
+     * dismisses a dialog is exactly the click that reaches the WebView before it is ready.
+     */
+    private fun buildProgressOverlay(): View {
+        val text = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            text = getString(R.string.progress_preparing)
+        }
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+        }
+        progressLabel = text
+        progressBar = bar
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#1F1F1F"))
+            setPadding(64, 64, 64, 64)
+            gravity = android.view.Gravity.CENTER
+            addView(text, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(bar, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 24 })
+        }
+        progressOverlay = box
+        return box
+    }
+
+    private fun showProgress(phase: String, percent: Int) {
+        progressBar?.progress = percent.coerceIn(0, 100)
+        progressLabel?.text = getString(R.string.progress_phase, phase, percent.coerceIn(0, 100))
+        progressOverlay?.visibility = View.VISIBLE
+    }
+
+    private fun hideProgress() {
+        progressOverlay?.visibility = View.GONE
     }
 
     /**
@@ -166,6 +251,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     inner class KodraWebClient : WebViewClient() {
+        override fun onPageFinished(view: WebView, url: String?) {
+            // Only the workbench itself clears the overlay; an error page keeps it hidden
+            // too, because the terminal is unusable either way and the toast explains why.
+            hideProgress()
+        }
+
         @SuppressLint("QueryPermissionsNeeded")
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url

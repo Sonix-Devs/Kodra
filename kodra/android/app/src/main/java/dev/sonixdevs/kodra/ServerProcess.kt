@@ -26,12 +26,12 @@ class ServerProcess(private val context: Context) {
 
     fun start(tokenFile: File, layout: BootstrapInstaller.Layout): Bound {
         val node = File(layout.prefix, "bin/node")
-        val serverJs = File(layout.prefix, "lib/node_modules/kodra-reh/out/server-main.js")
-        // Stage 3 scaffold fallback: if bionic node/reh not yet bundled, use stub that fails fast
-        // (so APK still installs and WebView shows bootstrap-missing error page)
+        val serverJs = File(layout.reh, "out/server-main.js")
+        // A build without the staged payload (see BootstrapInstaller) has no node and no
+        // server; fail with a named exception so the activity can say which one is missing.
         if (!node.exists() || !serverJs.exists()) {
             Log.w(TAG, "Bootstrap not installed: node=${node.exists()} serverJs=${serverJs.exists()} — serving stub error page via KodraService")
-            throw BootstrapMissingException("bootstrap not installed; run Stage 2 NDK build and bundle assets")
+            throw BootstrapMissingException("bootstrap not installed: node=$node exists=${node.exists()}, server=$serverJs exists=${serverJs.exists()}")
         }
 
         val pb = ProcessBuilder(
@@ -44,12 +44,21 @@ class ServerProcess(private val context: Context) {
             // serverConnectionToken.ts, and would disable authentication anyway.
             "--connection-token-file", tokenFile.absolutePath,
             "--user-data-dir", File(context.filesDir, "user-data").absolutePath,
-            "--extensions-dir", File(layout.prefix, "lib/node_modules/kodra-reh/extensions").absolutePath
+            // Extensions must be writable and must survive a runtime upgrade of the REH
+            // package, so they live beside user-data instead of inside the unpacked tree.
+            "--extensions-dir", File(context.filesDir, "extensions").absolutePath
         ).apply {
-            environment()["HOME"] = layout.home.absolutePath
-            environment()["PREFIX"] = layout.prefix.absolutePath
-            environment()["TMPDIR"] = layout.tmp.absolutePath
-            environment()["LD_LIBRARY_PATH"] = "${layout.prefix.absolutePath}/lib"
+            // One place defines the child environment, so the server, the terminals it
+            // spawns and any `git` they run all see the same PATH, HOME and SHELL.
+            BootstrapInstaller.busyBoxEnv(layout).forEach { pair ->
+                val name = pair.substringBefore('=')
+                val value = pair.substringAfter('=')
+                // A PATH from the app process is appended rather than replaced: /system/bin
+                // is already covered, but vendor paths occasionally matter for DNS tools.
+                if (name == "PATH") environment()[name] = "$value:${System.getenv("PATH") ?: ""}"
+                else environment()[name] = value
+            }
+            environment()["NODE_PATH"] = "${layout.prefix.absolutePath}/lib/node_modules"
             directory(layout.home)
             redirectErrorStream(true)
         }

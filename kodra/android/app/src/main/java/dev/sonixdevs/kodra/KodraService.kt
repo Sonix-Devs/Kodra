@@ -48,7 +48,17 @@ class KodraService : Service() {
 
         scope.launch {
             try {
-                val layout = BootstrapInstaller.installIfNeeded(this@KodraService)
+                // First launch has to verify and unpack ~260 MB; the activity draws a
+                // progress screen from these broadcasts, and the notification says the
+                // same thing for the case where the user backed out of the app.
+                val layout = BootstrapInstaller.installIfNeeded(this@KodraService) { phase, percent ->
+                    sendBroadcast(Intent(ACTION_PROGRESS).apply {
+                        setPackage(packageName)
+                        putExtra(EXTRA_PHASE, phase)
+                        putExtra(EXTRA_PERCENT, percent)
+                    })
+                    startForeground(NOTIF_ID, buildNotification("$phase… $percent%", 0))
+                }
                 val token = TokenManager.generate()
                 val tf = TokenManager.writeToken(this@KodraService, token)
                 val srv = ServerProcess(this@KodraService)
@@ -122,6 +132,9 @@ class KodraService : Service() {
     companion object {
         const val NOTIF_ID = 1001
         const val ACTION_READY = "dev.sonixdevs.kodra.READY"
+        const val ACTION_PROGRESS = "dev.sonixdevs.kodra.PROGRESS"
+        const val EXTRA_PHASE = "phase"
+        const val EXTRA_PERCENT = "percent"
         const val ACTION_STOP = "dev.sonixdevs.kodra.STOP"
         const val EXTRA_HOST = "host"
         const val EXTRA_PORT = "port"

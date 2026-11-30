@@ -13,6 +13,9 @@ on:
 
 permissions:
   contents: read
+  # The payload comes from the bootstrap and REH workflows' artifacts, so a build of
+  # this workflow can assemble the one APK that carries everything.
+  actions: read
 
 jobs:
   lint-and-build:
@@ -43,6 +46,85 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Stage the bootstrap payload into the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="${{ github.repository }}"
+          work="$RUNNER_TEMP/payload"
+          assets="kodra/android/app/src/main/assets"
+          mkdir -p "$work" "$assets"
+
+          # Newest live artifact with this name. Cross-workflow artifacts have no
+          # download-artifact equivalent, so the API is the only way to reach them.
+          latest() {
+            gh api "repos/$repo/actions/artifacts?name=$1&per_page=50" \
+              --jq '[.artifacts[] | select(.expired|not)][0] | "\(.id) \(.workflow_run.id)"' || true
+          }
+          download() { # id target-zip
+            gh api "repos/$repo/actions/artifacts/$1/zip" > "$2"
+          }
+          read -r bootstrap_id bootstrap_run <<<"$(latest kodra-bootstrap-aarch64)"
+          read -r reh_id reh_run <<<"$(latest vscode-reh-web-linux-arm64)"
+          if [ -z "${bootstrap_id:-}" ] || [ -z "${reh_id:-}" ]; then
+            echo "::error title=payload::missing artifact: bootstrap='${bootstrap_id:-}' reh='${reh_id:-}'"
+            echo "the APK must carry both; run the bootstrap and REH workflows first" >&2
+            exit 1
+          fi
+          echo "bootstrap artifact $bootstrap_id from run $bootstrap_run" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "reh artifact $reh_id from run $reh_run" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          download "$bootstrap_id" "$work/bootstrap.zip"
+          unzip -q "$work/bootstrap.zip" -d "$work/bootstrap"
+          download "$reh_id" "$work/reh.zip"
+          unzip -q "$work/reh.zip" -d "$work/reh"
+          # The uploaded REH artifact is a directory; its own name becomes the top level.
+          reh_dir="$work/reh/vscode-reh-web-linux-arm64"
+          test -f "$reh_dir/out/server-main.js"
+
+          # node-pty ships glibc prebuilds and a launcher that only knows Linux/macOS
+          # layout names; the bionic build of node-pty is the one that can load, so it
+          # replaces the package outright rather than sitting beside it as a prebuild.
+          if [ -f "$work/bootstrap/lib/node_modules/node-pty/build/Release/pty.node" ]; then
+            install -D "$work/bootstrap/lib/node_modules/node-pty/build/Release/pty.node" \
+              "$reh_dir/node_modules/node-pty/build/Release/pty.node"
+            rm -rf "$reh_dir/node_modules/node-pty/prebuilds"
+            echo "node-pty: replaced the glibc prebuild with the bionic build" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning title=node-pty::the bootstrap artifact has no pty.node; terminals will not open"
+          fi
+
+          # One container format for both payloads, so the installer has one code path.
+          tar -czf "$assets/bootstrap.tar.gz" -C "$work/bootstrap" .
+          tar -czf "$assets/reh-web.tar.gz" -C "$reh_dir" .
+
+          {
+            echo "bundle.version=bootstrap-$bootstrap_run-$bootstrap_id-reh-$reh_run-$reh_id"
+            for asset in bootstrap.tar.gz reh-web.tar.gz; do
+              echo "$asset.sha256=$(sha256sum "$assets/$asset" | cut -d' ' -f1)"
+              echo "$asset.size=$(stat -c %s "$assets/$asset")"
+            done
+          } > "$assets/bundle-manifest.properties"
+          cat "$assets/bundle-manifest.properties" | tee -a "$GITHUB_STEP_SUMMARY"
+          du -h "$assets"/*.tar.gz | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Unit-test the bundle installer
+        working-directory: kodra/android
+        run: |
+          set -o pipefail
+          gradle --no-daemon :app:testDebugUnitTest --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-test.log"
+
+      - name: Report unit-test failures
+        if: failure()
+        run: |
+          log="$RUNNER_TEMP/gradle-test.log"
+          test -s "$log" || exit 0
+          { grep -E "FAILED|AssertionError|expected|BUILD FAILED" "$log" | head -40 || true; } | while IFS= read -r line; do
+            escaped="${line//'%'/'%25'}"; escaped="${escaped//$'\r'/'%0D'}"
+            echo "::error title=Unit tests::${escaped}"
+          done
+
       - name: Assemble debug APK
         working-directory: kodra/android
         run: |
@@ -68,6 +150,31 @@ jobs:
             escaped="${line//'%'/'%25'}"
             escaped="${escaped//$'\r'/'%0D'}"
             echo "::error title=Gradle::${escaped}"
+          done
+
+      - name: Verify the APK carries the payload
+        run: |
+          set -euo pipefail
+          apk="$(ls kodra/android/app/build/outputs/apk/debug/*.apk | head -n 1)"
+          echo "apk: $apk ($(stat -c %s "$apk") bytes)" | tee -a "$GITHUB_STEP_SUMMARY"
+          listing="$(unzip -l "$apk")"
+          for asset in bootstrap.tar.gz reh-web.tar.gz bundle-manifest.properties; do
+            if ! grep -q "assets/$asset" <<<"$listing"; then
+              echo "::error title=APK payload::assets/$asset is not in the APK"
+              exit 1
+            fi
+          done
+          # The entries must be stored, not deflated into something the installer cannot
+          # stream: compare the uncompressed size in the archive with the manifest.
+          manifest="kodra/android/app/src/main/assets/bundle-manifest.properties"
+          for asset in bootstrap.tar.gz reh-web.tar.gz; do
+            want="$(grep "^$asset.size=" "$manifest" | cut -d= -f2)"
+            got="$(awk -v a="assets/$asset" '$4 == a { print $1 }' <<<"$listing")"
+            if [ "$want" != "$got" ]; then
+              echo "::error title=APK payload::$asset is $got bytes in the APK, manifest says $want"
+              exit 1
+            fi
+            echo "$asset: $got bytes, digest and size recorded" | tee -a "$GITHUB_STEP_SUMMARY"
           done
 
       - name: Upload APK

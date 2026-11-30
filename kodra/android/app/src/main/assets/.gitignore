@@ -1,0 +1,4 @@
+# The payload is built by CI (see .github/workflows/kodra-android.yml) and staged here
+# for the APK build; it is ~260 MB of binaries and must never enter the repository.
+*.tar.gz
+bundle-manifest.properties

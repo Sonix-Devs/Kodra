@@ -425,3 +425,25 @@ What this does not prove: a real Device Flow against github.com needs
 `github.oauth.clientId` in `local.properties` (or `GITHUB_OAUTH_CLIENT_ID` in CI). Without
 it, `signin` answers `error no GitHub OAuth client id…`, the dialog says so, and nothing
 else in the build depends on the provider — that is the Blocked-on-owner part.
+
+## 2026-11-27 — AAPT2 decompresses `.gz` assets, so a payload must not be called `.tar.gz`
+
+The staging step wrote `bootstrap.tar.gz` and `reh-web.tar.gz`; the APK contained neither
+name, and the job log offered no error. Listing the merged assets settled it:
+
+```
+merged-assets: README.md bootstrap.tar(157204480) bundle-manifest.properties \
+               reh-web.part000(94371840) reh-web.part001(15862525) settings.json
+apk-assets:    assets/README.md assets/bootstrap.tar(157204480) assets/reh-web.part000 …
+```
+
+AAPT2 gunzips an asset whose name ends in `.gz` and stores the result without the suffix. The
+archive was in the APK the whole time — as `bootstrap.tar`, 157 MB, with a name nothing looked
+for. `noCompress` did not change that, and it never could: the problem was the file name.
+
+The pipeline therefore always splits: `bootstrap.part000`, `reh-web.part000`, … The manifest
+lists the parts, the installer joins them in order and verifies the whole payload's length and
+digest. A payload small enough for one part simply produces one.
+
+What this does not prove: install-time behaviour on a device — the unpack still has to be
+driven by the app, and that needs a device or the emulator step that does not exist yet.

@@ -3,3 +3,5 @@
 *.tar.gz
 bundle-manifest.properties
 settings.json
+# Payload parts: AAPT2 gunzips any asset named *.gz, so parts carry no such suffix.
+*.part*

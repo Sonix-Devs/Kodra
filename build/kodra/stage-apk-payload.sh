@@ -230,27 +230,24 @@ if [ -x "$repo_root/build/kodra/fetch-extensions.sh" ]; then
 fi
 
 # One container format for both payloads: same extractor, same verification path.
-# A payload larger than 90 MiB is split: AAPT2 silently dropped a 213 MB asset from the
-# APK, and parts of a comfortable size are the shape that survives packaging.
-rm -f "$assets"/bootstrap*.tar.gz "$assets"/reh-web*.tar.gz "$assets"/*.part
+#
+# A payload is *always* split, even when it would fit in one file, because AAPT2
+# decompresses any asset whose name ends in `.gz` and stores it without the suffix. The
+# first APK this pipeline built contained `assets/bootstrap.tar` (157 MB, the gunzipped
+# archive) and no trace of the file that had been staged. Parts named `.partNNN` are
+# copied through untouched, and a small payload simply yields one part.
+rm -f "$assets"/bootstrap* "$assets"/reh-web* "$assets"/*.part
 stage_payload() { # name, source tar
-	local name="$1" src="$2" limit=$((90 * 1024 * 1024)) file
+	local name="$1" src="$2" part_size=90M file
 	mv "$src" "$assets/$name.tar.gz"
-	if [ "$(stat -c %s "$assets/$name.tar.gz")" -gt "$limit" ]; then
-		split -b 90M -d -a 3 "$assets/$name.tar.gz" "$assets/$name.part"
-		rm -f "$assets/$name.tar.gz"
-		note "$name: $(stat -c %s "$assets/$name.part000") bytes per part, $(ls "$assets"/"$name".part* | wc -l) parts"
-	else
-		note "$name: $(stat -c %s "$assets/$name.tar.gz") bytes, one asset"
-	fi
+	split -b "$part_size" -d -a 3 "$assets/$name.tar.gz" "$assets/$name.part"
+	rm -f "$assets/$name.tar.gz"
+	note "$name: $(ls "$assets"/"$name".part* | wc -l) part(s) of at most $(stat -c %s "$assets/$name.part000") bytes"
 	# The manifest names exactly the files that exist, so the installer never guesses.
-	# `part*` stays literal when nothing was split; `|| continue` keeps the substitution's
-	# exit status at 0, which `set -e` would otherwise read as a failure.
-	{ printf '%s\n' "$assets/$name.tar.gz"; ls "$assets"/"$name".part* 2>/dev/null || true; } |
-		while IFS= read -r file; do
-			[ -f "$file" ] || continue
-			basename "$file"
-		done
+	ls "$assets"/"$name".part* 2>/dev/null | while IFS= read -r file; do
+		[ -f "$file" ] || continue
+		basename "$file"
+	done
 }
 
 tar -czf "$work/bootstrap.tar.gz" -C "$prefix" .

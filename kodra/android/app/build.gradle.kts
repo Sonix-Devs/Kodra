@@ -89,13 +89,6 @@ android {
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     }
 
-    androidResources {
-        // The payload archives are already compressed and are read as streams by the
-        // installer, so AAPT must not recompress them: with compression on, a 213 MB
-        // asset was silently absent from the APK (only assets/README.md survived), and
-        // the compressed copies also cost seconds of install time for no gain.
-        noCompress += listOf("tar.gz", "part", "part000", "part001", "part002")
-    }
 
     lint {
         abortOnError = false

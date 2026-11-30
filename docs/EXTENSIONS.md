@@ -30,6 +30,39 @@ License metadata checked at each exact tag; `ThirdPartyNotices.txt` updated by `
 | C/C++ | `ms-vscode.cpptools` | **Do not bundle** proprietary binaries; provide bootstrap `clangd`/`lldb` and document differences per `PORTING_NOTES.md` | Document only |
 | Discord | `icrawl.discord-vscode` | Separate gate, needs native Discord Social SDK + app id (owner to supply) | Wait for SDK AAR + id, then port preserving settings/commands |
 
+## How a requested extension gets bundled (and what "bundled" means here)
+
+No extension is ever fetched from the Marketplace — not at build time, not at runtime.
+`product.json` `builtInExtensions` carries a repository URL and a commit; the REH build
+clones pinned sources, and the verification step in `kodra-reh.yml` fails the build if a
+Marketplace URL appears anywhere in shipped code except as a documentation hyperlink.
+
+Each requested extension therefore needs, in this order:
+
+1. a repository and an exact tag (or commit) — recorded in the table below,
+2. its `LICENSE` at that tag, with an SPDX identifier on the allowlist (MIT, Apache-2.0,
+   BSD-2/3, ISC, MPL-2.0 only after review),
+3. a build that does not download a binary at install time (an extension that fetches a
+   language server from a CDN is a product defect here),
+4. a line in `ThirdPartyNotices.txt`.
+
+| extension | pinned source | license | status |
+|---|---|---|---|
+| Prettier (`esbenp.prettier-vscode`) | GitHub, tag pending pin | MIT | Not bundled — pin + license review outstanding |
+| Material Icon Theme (`PKief.material-icon-theme`) | GitHub, tag pending pin | MIT | Not bundled; must also be *selectable*: `workbench.iconTheme` is set in the sample settings and the theme picker must list it |
+| Live Server (`ritwickdey.LiveServer`) | GitHub, tag pending pin | MIT | Not bundled; needs a patch: its "open in browser" must go through an Android `Intent.ACTION_VIEW`, since there is no desktop browser to spawn |
+| Error Lens (`usernamehw.errorlens`) | GitHub, tag pending pin | MIT | Not bundled (pure JS, no patch expected) |
+| Biome (`biomejs.biome`) | GitHub, tag pending pin | MIT/Apache-2.0 (check per file) | Not bundled; the extension ships a platform binary — it must be built for `aarch64-linux-android`, or the extension must be shipped with its native search disabled |
+| Go (`golang.go`) | GitHub, tag pending pin | MIT | Not bundled; `gopls` and the Go toolchain are not in the prefix yet — the extension must degrade with a clear message rather than spawn a missing binary |
+| Draw.io (`hediet.vscode-drawio`) | GitHub, tag pending pin | MIT (bundled drawio is Apache-2.0) | Not bundled |
+| Python (`ms-python.python`) + debugpy + python-envs | GitHub, tag pending pin | MIT | Not bundled. **No Pylance** (proprietary): basedpyright replaces it. Needs `python3` and `debugpy` in the prefix |
+| Docker (`ms-azuretools.vscode-docker`) | GitHub, tag pending pin | MIT | Not bundled; pointless without a daemon, kept for compose/editing only |
+| anycode | owner-supplied source | unknown | **Blocked on owner**: no repository, no license |
+| C/C++ | `clangd` + `LLDB` instead of `ms-vscode.cpptools` | llvm (Apache-2.0 WITH LLVM-exception) | **Never bundle cpptools**; the prefix must provide `clangd` and `lldb-server` |
+
+A row moves to "Bundled" only when the build that contains it is green and the artifact
+was inspected — an entry in `product.json` is not evidence.
+
 ## Process per extension
 
 1. Resolve `repo` + exact tag + `sha256` (from Marketplace vsix or GitHub release)
@@ -42,3 +75,19 @@ License metadata checked at each exact tag; `ThirdPartyNotices.txt` updated by `
 ## Not in this commit
 
 No extension vsix have been added; this file is the Stage 5 source-of-truth for review.
+
+## Discord presence (`icrawl.discord-vscode`)
+
+Requested: port 5.9.2's logic unchanged and replace only the transport.
+
+- **Logic** — settings, activity text rules, idle detection, reconnect — is taken from
+  `icrawl/discord-vscode` at tag `v5.9.2` verbatim; the port must not add behaviour.
+- **Transport** — instead of a native IPC pipe to the Discord client, the presence
+  payload goes over the loopback channel to a Kotlin `DiscordPresenceService`, which owns
+  the Discord Social SDK session.
+- **Blocked on owner**: the Discord application ID and `discord_partner_sdk.aar`. Neither
+  is in the repository and neither can be fabricated; the build must work with both
+  absent (the extension reports "not configured", nothing crashes, no notification).
+- **License**: the extension is MIT at that tag; the Social SDK is not redistributable
+  under that licence and is therefore never committed — it is injected at build time from
+  the owner's drop, like the keystore.

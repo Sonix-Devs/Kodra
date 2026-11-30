@@ -49,6 +49,10 @@ class ExtraKeysView @JvmOverloads constructor(
         addKey("End", KeyEvent.KEYCODE_MOVE_END)
         addKey("PgUp", KeyEvent.KEYCODE_PAGE_UP)
         addKey("PgDn", KeyEvent.KEYCODE_PAGE_DOWN)
+        // Secondary click has no button on a phone; the owner's mapping is long-press.
+        // A dedicated key exists too, because a long-press on a key that also types is
+        // easy to miss and impossible to repeat reliably.
+        addKey("☰", 0)
     }
 
     fun attach(webView: WebView) { this.webView = webView }
@@ -56,7 +60,15 @@ class ExtraKeysView @JvmOverloads constructor(
     private fun addKey(label: String, keyCode: Int) {
         row.addView(MaterialButton(context).apply {
             text = label
+            setOnLongClickListener {
+                // Long-press anywhere in the row is the secondary click (see the class
+                // comment); it is a contextmenu event, not a modifier combination,
+                // because that is what both the editor and the terminal listen for.
+                sendContextMenu()
+                true
+            }
             setOnClickListener {
+                if (keyCode == 0) return@setOnClickListener sendContextMenu()
                 sendKey(keyCode)
                 // Ctrl/Alt are one-shot sticky — clear after next key
                 if (ctrlHeld || altHeld) { ctrlHeld = false; altHeld = false; updateToggles() }
@@ -76,6 +88,29 @@ class ExtraKeysView @JvmOverloads constructor(
             if (it.text == "Ctrl") it.isSelected = ctrlHeld
             if (it.text == "Alt") it.isSelected = altHeld
         }
+    }
+
+    /**
+     * Dispatches a real `contextmenu` MouseEvent at the centre of the focused element.
+     * This is what a long-press on a desktop is; WebView has no API that produces one.
+     */
+    private fun sendContextMenu() {
+        val wv = webView ?: return
+        wv.requestFocus()
+        wv.evaluateJavascript(
+            """(function(){
+                 var t = document.activeElement || document.body;
+                 var r = t.getBoundingClientRect ? t.getBoundingClientRect()
+                         : {left: innerWidth/2, top: innerHeight/2, width: 0, height: 0};
+                 var x = r.left + r.width/2, y = r.top + r.height/2;
+                 var target = (document.elementFromPoint ? document.elementFromPoint(x, y) : null) || t;
+                 target.dispatchEvent(new MouseEvent('contextmenu', {
+                   bubbles: true, cancelable: true, clientX: x, clientY: y,
+                   button: 2, buttons: 2, view: window
+                 }));
+               })()""".trimIndent(),
+            null
+        )
     }
 
     private fun sendKey(keyCode: Int) {

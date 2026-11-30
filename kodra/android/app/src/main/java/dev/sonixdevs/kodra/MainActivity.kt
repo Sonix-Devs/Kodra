@@ -93,6 +93,11 @@ class MainActivity : AppCompatActivity() {
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.mediaPlaybackRequiresUserGesture = false
+            // Pinch zoom is a device requirement (the workbench is dense on a phone), and
+            // the on-screen zoom buttons are not: touch gestures only.
+            settings.setSupportZoom(true)
+            settings.builtInZoomControls = true
+            settings.displayZoomControls = false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
             }

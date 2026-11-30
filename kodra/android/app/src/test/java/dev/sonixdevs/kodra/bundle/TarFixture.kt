@@ -22,10 +22,10 @@ class TarFixture {
 
     fun symlink(name: String, target: String) = entry(name, ByteArray(0), '2', target, 0b111_111_111)
 
-    fun paxNextFile(name: String, content: String) {
+    fun paxNextFile(name: String, content: String): TarFixture {
         val body = "path=$name\n".toByteArray()
         entry("PaxHeaders/x", body, 'x', "", 0b110_100_100)
-        entry(name, content.toByteArray(), '0', "", 0b110_100_100)
+        return entry(name, content.toByteArray(), '0', "", 0b110_100_100)
     }
 
     private fun entry(

@@ -149,3 +149,34 @@ console.log('cloned commit:', log);
 if (log !== 'smoke') process.exit(7);
 NODE
 ci_notice "smoke-server" "git clone of a local repository works"
+
+# --- 5. the workspace: a file written by a shell, read back through the server ------
+# "Open a folder and save a file" cannot be driven from a headless runner without a
+# browser, but the part that can fail on a device can be: the *server process* reads a
+# workspace path through its own file service, with the same connection token the WebView
+# uses. A path it cannot read is a folder it cannot open, whatever the UI does.
+file="$work/hello.txt"
+printf 'kodra-smoke\n' >"$file"
+"$node" - "$port" "$(cat "$token_file")" "$file" <<'NODE'
+const http = require('http');
+const [port, token, file] = process.argv.slice(2);
+const path = `/vscode-remote-resource?path=${encodeURIComponent(file)}&tkn=${encodeURIComponent(token)}`;
+http.get({ host: '127.0.0.1', port: Number(port), path }, (res) => {
+	let body = '';
+	res.on('data', (d) => (body += d));
+	res.on('end', () => {
+		const ok = res.statusCode === 200 && body.includes('kodra-smoke');
+		console.log(`workspace read: ${res.statusCode} ${JSON.stringify(body.slice(0, 60))}`);
+		process.exit(ok ? 0 : 8);
+	});
+}).on('error', (e) => {
+	console.log('workspace read error', e.message);
+	process.exit(9);
+});
+NODE
+read_rc=$?
+if [ "$read_rc" -ne 0 ]; then
+	ci_error "smoke-server" "the server could not read a workspace file (rc=$read_rc); this is the path 'open a folder' needs"
+	exit 1
+fi
+ci_notice "smoke-server" "the workbench file service read a workspace file with the token"

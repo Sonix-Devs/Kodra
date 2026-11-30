@@ -139,7 +139,9 @@ find "$reh_dir" -type d -name prebuilds -prune -exec rm -rf {} + 2>/dev/null || 
 find "$reh_dir" -type f -name '*.map' -delete 2>/dev/null || true
 # A .node file that is neither the bionic pty.node nor a pure-JS package's build leftover
 # would fail to load on the device; list whatever survived so it is visible in the log.
-survivors="$(find "$reh_dir" -name '*.node' -not -path '*/node-pty/*' | head -n 20)"
+# `| head` is not used here: with a real payload find still has matches to print when head
+# closes the pipe, find dies of SIGPIPE, and `pipefail` turns that into a build failure.
+survivors="$(find "$reh_dir" -name '*.node' -not -path '*/node-pty/*' | awk 'NR<=20')"
 [ -n "$survivors" ] && printf '%s\n' "$survivors" | sed 's/^/stage-apk-payload: surviving native module /' >&2
 
 # node-pty: the REH package ships glibc prebuilds. The bionic build from the prefix is

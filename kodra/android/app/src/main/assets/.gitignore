@@ -2,3 +2,4 @@
 # for the APK build; it is ~260 MB of binaries and must never enter the repository.
 *.tar.gz
 bundle-manifest.properties
+settings.json

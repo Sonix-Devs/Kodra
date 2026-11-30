@@ -59,6 +59,9 @@ class KodraService : Service() {
                     })
                     startForeground(NOTIF_ID, buildNotification("$phase… $percent%", 0))
                 }
+                // User settings must exist before the server starts: the workbench reads
+                // them once at startup, and a file written afterwards would not apply.
+                SettingsSeed.seedIfMissing(this@KodraService)
                 val token = TokenManager.generate()
                 val tf = TokenManager.writeToken(this@KodraService, token)
                 val srv = ServerProcess(this@KodraService)

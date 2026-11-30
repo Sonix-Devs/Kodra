@@ -120,9 +120,16 @@ fetcher downloads `codeload.github.com/<repo>/tar.gz/<tag>`, checks the digest, 
 build commands the extension declares, prunes dev dependencies, copies the files the pin
 lists as `keep`, and fails unless the declared entry point exists afterwards.
 
-Still to do: Draw.io (`GPL-3.0`, needs a licence review before it can ship), the Python family
-(`vscode-python` + debugpy + python-envs, with basedpyright instead of Pylance), Docker,
-anycode, and Discord — the last two also need the owner for an application id.
+Not shipped, with the reason:
+
+| extension | reason |
+| --- | --- |
+| `ms-python.python` + `ms-python.debugpy` + `ms-python.vscode-python-envs` | The extension itself builds in 1.4 min (`npx gulp prePublishBundle`) but there is **no Python interpreter in the bootstrap**: `kodra/bootstrap/packages` builds zlib, bash, git, node and node-pty only. Shipping the extension without an interpreter would show a "select interpreter" prompt that cannot be answered. Needs a `python` package in the bootstrap first. Pylance is out either way; basedpyright is the intended replacement. |
+| `ms-azuretools.vscode-docker` | The repository is a workspace of extensions with no release asset and `"license": "SEE LICENSE IN LICENSE.md"`; it also talks to a Docker daemon, which a phone does not run. Deferred until there is a `DOCKER_HOST` story. |
+| `hediet.vscode-drawio` | **GPL-3.0** — a licence review has to happen before a GPL extension ships inside an APK, and its build is a `yarn` pipeline with webviews and 13 runtime dependencies. Not started. |
+| anycode | No upstream repository was identified for this name; it stays unshipped until the owner names the source. |
+
+The Python family, Docker, Draw.io and anycode (see the table above).
 
 ## Kodra's own built-in extensions
 

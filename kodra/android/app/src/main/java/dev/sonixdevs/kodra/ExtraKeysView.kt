@@ -57,6 +57,30 @@ class ExtraKeysView @JvmOverloads constructor(
 
     fun attach(webView: WebView) { this.webView = webView }
 
+    /**
+     * Phone and tablet differ in one thing only: how much of the row fits.
+     *
+     * A phone's row scrolls horizontally, and its keys are small enough that the eight
+     * most-used ones are reachable with one thumb. A tablet has the width for every key at
+     * a comfortable size, so the row stops scrolling and the keys grow — a 44 dp key on a
+     * 10-inch screen is a miss waiting to happen.
+     */
+    fun applyScreenClass(tablet: Boolean) {
+        isFillViewport = tablet
+        isHorizontalScrollBarEnabled = false
+        val height = (if (tablet) 56 else 44).dp
+        val textSize = if (tablet) 16f else 13f
+        for (i in 0 until row.childCount) (row.getChildAt(i) as? MaterialButton)?.let { key ->
+            key.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, height
+            ).apply { marginEnd = (if (tablet) 6 else 3).dp }
+            key.textSize = textSize
+            key.minimumWidth = (if (tablet) 64 else 44).dp
+        }
+    }
+
+    private val Int.dp: Int get() = (this * resources.displayMetrics.density).toInt()
+
     private fun addKey(label: String, keyCode: Int) {
         row.addView(MaterialButton(context).apply {
             text = label

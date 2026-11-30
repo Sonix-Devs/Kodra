@@ -109,7 +109,13 @@ class MainActivity : AppCompatActivity() {
         webView = web
         workbenchBridge = WorkbenchBridge(this, web, filePicker)
 
-        val extraKeys = ExtraKeysView(this).also { it.attach(web) }
+        // smallestScreenWidthDp is the stable measure here: it does not change on rotation,
+        // so a folding phone does not get a second extra-keys layout mid-session.
+        val tablet = resources.configuration.smallestScreenWidthDp >= 600
+        val extraKeys = ExtraKeysView(this).also {
+            it.attach(web)
+            it.applyScreenClass(tablet)
+        }
 
         val container = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(

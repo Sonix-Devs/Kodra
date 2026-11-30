@@ -138,9 +138,16 @@ jobs:
           apk="$(ls kodra/android/app/build/outputs/apk/debug/*.apk | head -n 1)"
           echo "apk: $apk ($(stat -c %s "$apk") bytes)" | tee -a "$GITHUB_STEP_SUMMARY"
           listing="$(unzip -l "$apk")"
+          echo "$listing" | grep -E "assets/" | head -n 20
           for asset in bootstrap.tar.gz reh-web.tar.gz bundle-manifest.properties; do
             if ! grep -q "assets/$asset" <<<"$listing"; then
               echo "::error title=APK payload::assets/$asset is not in the APK"
+              echo "assets on disk:" >&2
+              ls -la kodra/android/app/src/main/assets >&2
+              echo "archive entries (assets only):" >&2
+              echo "$listing" | grep -E "assets/" | head -n 20 >&2
+              echo "apk candidates:" >&2
+              ls -la kodra/android/app/build/outputs/apk/debug/ >&2
               exit 1
             fi
           done

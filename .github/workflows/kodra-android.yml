@@ -31,8 +31,11 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          # kodra/extensions carries the pin register and the two Kodra extensions that
+          # the payload ships; without it here the staging step finds no pin file.
           sparse-checkout: |
             kodra/android
+            kodra/extensions
             build/kodra
             docs
 

@@ -15,10 +15,27 @@ repo="${KODRA_REPO:-Sonix-Devs/Kodra}"
 assets="${1:-kodra/android/app/src/main/assets}"
 work="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/kodra-payload"
 
+# Everything goes to a log as well as the console: on failure the last lines are relayed
+# as annotations, because the job log itself cannot be read from where this is developed.
+log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/kodra-stage-apk.log"
+mkdir -p "$(dirname "$log")"
+exec > >(tee -a "$log") 2>&1
+on_error() {
+	rc=$?
+	printf '::error title=payload::stage-apk-payload failed (exit %s)\n' "$rc"
+	tail -n 25 "$log" 2>/dev/null | while IFS= read -r line; do
+		printf '::error title=payload::%s\n' "${line:0:280}"
+	done
+	exit "$rc"
+}
+trap on_error ERR
+
 die() { printf 'stage-apk-payload: error: %s\n' "$*" >&2; exit 1; }
 note() { printf 'stage-apk-payload: %s\n' "$*" >&2; }
 
 note "workspace $work, assets $assets"
+note "shell: $BASH_VERSION; pwd: $(pwd)"
+command -v gh unzip tar sha256sum | sed 's/^/stage-apk-payload: tool /' >&2 || true
 rm -rf "$work"
 mkdir -p "$work" "$assets"
 

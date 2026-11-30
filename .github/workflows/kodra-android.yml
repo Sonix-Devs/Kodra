@@ -98,7 +98,9 @@ jobs:
         run: |
           log="$RUNNER_TEMP/gradle-test.log"
           test -s "$log" || exit 0
-          { grep -E "FAILED|AssertionError|expected|BUILD FAILED" "$log" | head -40 || true; } | while IFS= read -r line; do
+          # `e: file:///…kt:12:34` is the compiler's own wording for a test-source error;
+          # without it a compile failure is invisible, which is how it went unnoticed once.
+          { grep -E "^e: |^w: .*(is deprecated|never used)|FAILED|AssertionError|expected|BUILD FAILED|error:" "$log" | head -60 || true; } | while IFS= read -r line; do
             escaped="${line//'%'/'%25'}"; escaped="${escaped//$'\r'/'%0D'}"
             echo "::error title=Unit tests::${escaped}"
           done

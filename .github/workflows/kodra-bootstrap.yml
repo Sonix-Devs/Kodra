@@ -518,7 +518,26 @@ jobs:
           set -euo pipefail
           . kodra/bootstrap/lib/ci.sh
           rootfs="build-out/rootfs"
+          chroot_root="build-out/android-root"
           prefix="/data/data/dev.sonixdevs.kodra/files/usr"
+          host_prefix="$rootfs$prefix"
+
+          # Where the built prefix actually is, before anything is run. The first version of
+          # this step assumed $rootfs$prefix and failed with "no bionic node" and no way to
+          # tell whether the node build had landed elsewhere or not at all.
+          ci_notice "smoke-server" "host prefix $host_prefix: $(ls -A "$host_prefix" 2>/dev/null | tr '\n' ' ' | cut -c1-300)"
+          if [ -x "$host_prefix/bin/node" ]; then
+            ci_notice "smoke-server" "prefix carries bin/node ($(stat -c %s "$host_prefix/bin/node") bytes)"
+          else
+            found="$(find build-out -maxdepth 6 -type f -path '*/bin/node' -printf '%p %s\n' 2>/dev/null | head -n 5 | tr '\n' ' ')"
+            ci_notice "smoke-server" "bin/node not at $host_prefix/bin; candidates: ${found:-none}"
+          fi
+          if [ ! -x "$host_prefix/bin/node" ]; then
+            ci_error "smoke-server" "the prefix has no bin/node; the smoke test cannot run (see the listing above)"
+            ci_notice "smoke-server" "rootfs top: $(ls -A "$rootfs" 2>/dev/null | tr '\n' ' ' | cut -c1-200); chroot top: $(ls -A "$chroot_root" 2>/dev/null | tr '\n' ' ' | cut -c1-200)"
+            exit 1
+          fi
+
           id="$(gh api "repos/${{ github.repository }}/actions/artifacts?name=vscode-reh-web-linux-arm64&per_page=20" \
             --jq '[.artifacts[]|select(.expired|not)][0].id // empty')"
           if [ -z "$id" ]; then ci_notice "smoke-server" "no REH artifact yet; skipping"; exit 0; fi
@@ -527,13 +546,20 @@ jobs:
           unzip -q build-out/smoke/reh.zip -d build-out/smoke/reh
           main="$(find build-out/smoke/reh -name server-main.js -path '*/out/*' | head -n1)"
           reh="$(dirname "$(dirname "$main")")"
-          install -D "$rootfs$prefix/lib/node_modules/node-pty/build/Release/pty.node" \
-            "$reh/node_modules/node-pty/build/Release/pty.node" || true
+          ci_notice "smoke-server" "reh package at ${reh#build-out/smoke/}"
+          if [ -f "$host_prefix/lib/node_modules/node-pty/build/Release/pty.node" ]; then
+            install -D "$host_prefix/lib/node_modules/node-pty/build/Release/pty.node" \
+              "$reh/node_modules/node-pty/build/Release/pty.node"
+          else
+            ci_error "smoke-server" "the prefix has no bionic pty.node; terminals cannot work"
+            exit 1
+          fi
           rm -rf "$reh/node_modules/node-pty/prebuilds"
-          mkdir -p "$rootfs$prefix/opt/smoke"
-          cp -a "$reh" "$rootfs$prefix/opt/smoke/reh"
-          cp -a kodra/bootstrap/lib "$rootfs$prefix/opt/smoke/lib"
-          cp kodra/bootstrap/smoke-server.sh "$rootfs$prefix/opt/smoke/"
+          sudo mkdir -p "$host_prefix/opt/smoke"
+          sudo cp -a "$reh" "$host_prefix/opt/smoke/reh"
+          sudo cp -a kodra/bootstrap/lib "$host_prefix/opt/smoke/lib"
+          sudo cp kodra/bootstrap/smoke-server.sh "$host_prefix/opt/smoke/"
+          sudo chmod -R a+rX "$host_prefix/opt/smoke"
           ./kodra/bootstrap/android-runtime.sh run "$prefix/bin/bash" \
             "$prefix/opt/smoke/smoke-server.sh" "$prefix" "$prefix/opt/smoke/reh" "$prefix/tmp/smoke"
 

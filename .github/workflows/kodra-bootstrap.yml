@@ -560,6 +560,26 @@ jobs:
           sudo cp -a kodra/bootstrap/lib "$host_prefix/opt/smoke/lib"
           sudo cp kodra/bootstrap/smoke-server.sh "$host_prefix/opt/smoke/"
           sudo chmod -R a+rX "$host_prefix/opt/smoke"
+
+          # android-runtime.sh install bind-mounts the rootfs's files/ into the chroot, but a
+          # mount that did not happen leaves an empty directory and every device path looks
+          # missing — which is exactly how the first two attempts failed: the host prefix had
+          # bin/node and the chroot's /data/data/... did not. When the chroot cannot see the
+          # prefix, it is copied in, so the check below tests the payload and not the mount.
+          if [ -f "$chroot_root$prefix/bin/node" ]; then
+            ci_notice "smoke-server" "the chroot sees the prefix through the bind mount"
+          else
+            ci_notice "smoke-server" "the chroot has no prefix at $prefix; copying it in"
+            sudo mkdir -p "$chroot_root$prefix"
+            sudo cp -a "$host_prefix/." "$chroot_root$prefix/" || {
+              ci_error "smoke-server" "could not place the prefix inside the chroot"
+              exit 1
+            }
+          fi
+          if [ ! -x "$chroot_root$prefix/bin/node" ]; then
+            ci_error "smoke-server" "the prefix is still not visible inside the chroot"
+            exit 1
+          fi
           ./kodra/bootstrap/android-runtime.sh run "$prefix/bin/bash" \
             "$prefix/opt/smoke/smoke-server.sh" "$prefix" "$prefix/opt/smoke/reh" "$prefix/tmp/smoke"
 

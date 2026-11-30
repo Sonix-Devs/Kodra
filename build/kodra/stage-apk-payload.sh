@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Stage the APK payload: the bionic prefix and the REH-web package, as two tar.gz
+# archives plus a manifest of their digests and sizes, under app/src/main/assets.
+#
+# It lives in a script rather than inline in the workflow because it is the one step that
+# turns two CI artifacts into something the app verifies byte for byte, and it has to be
+# runnable — and was run — outside CI while it was being written.
+#
+# Usage: stage-apk-payload.sh [assets-dir]
+# Env:   KODRA_REPO (default Sonix-Devs/Kodra), GH_TOKEN (required for a private repo),
+#        KODRA_BOOTSTRAP_ARTIFACT / KODRA_REH_ARTIFACT to pin a specific artifact id.
+set -euo pipefail
+
+repo="${KODRA_REPO:-Sonix-Devs/Kodra}"
+assets="${1:-kodra/android/app/src/main/assets}"
+work="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/kodra-payload"
+
+die() { printf 'stage-apk-payload: error: %s\n' "$*" >&2; exit 1; }
+note() { printf 'stage-apk-payload: %s\n' "$*" >&2; }
+
+note "workspace $work, assets $assets"
+rm -rf "$work"
+mkdir -p "$work" "$assets"
+
+# The newest live artifact with this name, as "<id> <workflow-run-id>". Kept as one
+# helper returning a string: `read` on an empty result would abort the script under -e,
+# which is exactly how the first version of this step failed.
+latest_artifact() {
+	gh api "repos/$repo/actions/artifacts?name=$1&per_page=50" \
+		--jq '[.artifacts[] | select(.expired|not)][0] | "\(.id) \(.workflow_run.id)"' 2>/dev/null || true
+}
+
+resolve() { # name, pinned-id -> "id run"
+	local name="$1" pinned="${2:-}" info
+	if [ -n "$pinned" ]; then
+		local run
+		run="$(gh api "repos/$repo/actions/artifacts/$pinned" --jq '.workflow_run.id' 2>/dev/null || true)"
+		[ -n "$run" ] || die "artifact $pinned named by $name does not exist"
+		printf '%s %s' "$pinned" "$run"
+		return 0
+	fi
+	info="$(latest_artifact "$name")"
+	[ -n "$info" ] || die "no live artifact named $name; run that workflow first"
+	printf '%s' "$info"
+}
+
+# KODRA_STAGE_SOURCE lets this run against an already-unpacked payload. Artifact zips are
+# served from Azure blob storage, which the development sandbox cannot reach, so the
+# tar/manifest half of this script is exercised from a local tree instead.
+if [ -n "${KODRA_STAGE_SOURCE:-}" ]; then
+	note "using pre-unpacked payload from $KODRA_STAGE_SOURCE"
+	bootstrap_id="${KODRA_BOOTSTRAP_ARTIFACT:-0}"
+	bootstrap_run="local"
+	reh_id="${KODRA_REH_ARTIFACT:-0}"
+	reh_run="local"
+	mkdir -p "$work"
+	cp -a "$KODRA_STAGE_SOURCE/bootstrap" "$work/bootstrap"
+	mkdir -p "$work/reh"
+	cp -a "$KODRA_STAGE_SOURCE/reh/vscode-reh-web-linux-arm64" "$work/reh/"
+else
+bootstrap_info="$(resolve kodra-bootstrap-aarch64 "${KODRA_BOOTSTRAP_ARTIFACT:-}")"
+reh_info="$(resolve vscode-reh-web-linux-arm64 "${KODRA_REH_ARTIFACT:-}")"
+bootstrap_id="${bootstrap_info%% *}"
+bootstrap_run="${bootstrap_info##* }"
+reh_id="${reh_info%% *}"
+reh_run="${reh_info##* }"
+note "bootstrap artifact $bootstrap_id (run $bootstrap_run)"
+note "reh artifact $reh_id (run $reh_run)"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+	{
+		echo "| payload | artifact | run |"
+		echo "| --- | --- | --- |"
+		echo "| bootstrap | $bootstrap_id | $bootstrap_run |"
+		echo "| reh-web | $reh_id | $reh_run |"
+	} >>"$GITHUB_STEP_SUMMARY"
+fi
+
+gh api "repos/$repo/actions/artifacts/$bootstrap_id/zip" >"$work/bootstrap.zip"
+unzip -q "$work/bootstrap.zip" -d "$work/bootstrap"
+gh api "repos/$repo/actions/artifacts/$reh_id/zip" >"$work/reh.zip"
+unzip -q "$work/reh.zip" -d "$work/reh"
+fi
+
+# The bootstrap artifact is a zip of the prefix root; the REH artifact is a directory
+# upload, so its own name is the top level inside the zip.
+prefix="$work/bootstrap"
+reh_dir="$work/reh/vscode-reh-web-linux-arm64"
+[ -x "$prefix/bin/node" ] || die "bootstrap artifact has no bin/node"
+[ -f "$prefix/bin/npm" ] || die "bootstrap artifact has no bin/npm"
+[ -f "$reh_dir/out/server-main.js" ] || die "REH artifact has no out/server-main.js"
+command -v file >/dev/null && file -b "$prefix/bin/node" | grep -q 'ARM aarch64' \
+	|| note "warning: bin/node does not identify as aarch64"
+
+# node-pty: the REH package ships glibc prebuilds. The bionic build from the prefix is
+# the only one that can load on the device, so it replaces the package's own binary and
+# the prebuilds are removed — a loader that finds a prebuild first would never reach it.
+pty_src="$prefix/lib/node_modules/node-pty/build/Release/pty.node"
+pty_dst="$reh_dir/node_modules/node-pty/build/Release/pty.node"
+[ -f "$pty_src" ] || die "the bootstrap artifact has no node-pty pty.node; terminals cannot work"
+rm -rf "$reh_dir/node_modules/node-pty/prebuilds" "$reh_dir/node_modules/node-pty/build"
+mkdir -p "$(dirname "$pty_dst")"
+install -m 0644 "$pty_src" "$pty_dst"
+note "node-pty: bionic pty.node installed into the REH package"
+
+# Native modules the REH package may still carry from its glibc build. node-pty is handled
+# above; anything else that is a .node file would load-fail the same way, so list them now
+# rather than discovering them on a device.
+native_modules="$(cd "$reh_dir" && find . -path ./node_modules/.cache -prune -o -name '*.node' -print | sort)"
+printf '%s\n' "$native_modules" | sed 's/^/stage-apk-payload: native module /' >&2
+
+# One container format for both payloads: same extractor, same verification path.
+tar -czf "$assets/bootstrap.tar.gz" -C "$prefix" .
+tar -czf "$assets/reh-web.tar.gz" -C "$reh_dir" .
+
+{
+	echo "bundle.version=bootstrap-$bootstrap_run-$bootstrap_id-reh-$reh_run-$reh_id"
+	for asset in bootstrap.tar.gz reh-web.tar.gz; do
+		echo "$asset.sha256=$(sha256sum "$assets/$asset" | cut -d' ' -f1)"
+		echo "$asset.size=$(stat -c %s "$assets/$asset")"
+	done
+} >"$assets/bundle-manifest.properties"
+
+note "manifest:"
+sed 's/^/  /' "$assets/bundle-manifest.properties" >&2
+du -h "$assets"/*.tar.gz >&2
+rm -rf "$work"

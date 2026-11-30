@@ -27,6 +27,7 @@ class KodraService : Service() {
     private val scope = CoroutineScope(job + Dispatchers.IO)
     private var wakeLock: PowerManager.WakeLock? = null
     private var server: ServerProcess? = null
+    private var credentials: CredentialChannel? = null
     private var bound: ServerProcess.Bound? = null
 
     private val binder = LocalBinder()
@@ -71,6 +72,10 @@ class KodraService : Service() {
                 // The bootstrap git must know the shared project folder before the
                 // built-in Git extension starts asking it questions.
                 GitBridge.configure(this@KodraService, layout)
+                // The token never reaches disk, so git asks this process for it: the
+                // channel is up before the workbench can run its first `git` command.
+                credentials = CredentialChannel(this@KodraService).also { it.start() }
+                GitCredential.install(this@KodraService, layout)
                 wakeLock?.acquire(10 * 60 * 60 * 1000L /*10h*/)
                 startForeground(NOTIF_ID, buildNotification("Kodra is running", b.port))
                 // Broadcast to Activity (if bound, it also polls)
@@ -97,6 +102,8 @@ class KodraService : Service() {
     }
 
     override fun onDestroy() {
+        credentials?.stop()
+        credentials = null
         server?.stop()
         server = null
         bound = null

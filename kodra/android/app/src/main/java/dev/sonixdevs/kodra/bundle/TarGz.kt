@@ -38,13 +38,15 @@ object TarGz {
         val root = destDir.canonicalFile
         val stats = Stats()
         var consumed = 0L
+        // Everything below reads the decompressed stream, never the raw archive.
+        val input = GZIPInputStream(archive, 64 * 1024)
 
-        fun readBlock(len: Int): ByteArray? {
+        fun readBlock(len: Int): ByteArray {
             val buffer = ByteArray(len)
             var read = 0
             while (read < len) {
-                val n = archive.read(buffer, read, len - read)
-                if (n < 0) return if (read == 0) null else throw java.io.EOFException("truncated archive")
+                val n = input.read(buffer, read, len - read)
+                if (n < 0) throw java.io.EOFException("truncated archive")
                 read += n
             }
             consumed += len
@@ -52,12 +54,25 @@ object TarGz {
             return buffer
         }
 
-        val gzip = GZIPInputStream(archive, 64 * 1024)
+        fun skipData(bytes: Long) {
+            var left = bytes
+            while (left > 0) {
+                val chunk = readBlock(minOf(left, BLOCK.toLong()).toInt())
+                left -= chunk.size
+            }
+        }
+
         var pendingName: String? = null
         var pendingSize: Long? = null
 
         while (true) {
-            val header = readBlock(BLOCK) ?: break
+            val header = try {
+                readBlock(BLOCK)
+            } catch (e: java.io.EOFException) {
+                // A clean end-of-archive ends the stream; the two zero blocks are not
+                // required by every writer, so a short read here means "done".
+                break
+            }
             if (header.all { it == 0.toByte() }) break // end-of-archive marker
 
             val type = header[156].toInt().toChar()
@@ -69,7 +84,7 @@ object TarGz {
             // Metadata entries describe the next real entry; their payload is text.
             when (type) {
                 'x', 'X', 'g', 'L', 'K' -> {
-                    val payload = String(readBlock(roundUp(rawSize)), StandardCharsets.UTF_8)
+                    val payload = String(readBlock(roundUp(rawSize).toInt()), StandardCharsets.UTF_8)
                     if (type == 'L') pendingName = payload.substringBefore('\u0000').trim()
                     if (type == 'x' || type == 'X') {
                         payload.lineSequence().forEach { line ->
@@ -88,7 +103,7 @@ object TarGz {
             pendingName = null
             pendingSize = null
             if (name.isEmpty()) {
-                skipData(readBlock, roundUp(size))
+                skipData(roundUp(size))
                 stats.skipped++
                 continue
             }
@@ -100,7 +115,7 @@ object TarGz {
                     if (!target.isDirectory && !target.mkdirs()) log("mkdir failed: $name")
                     applyMode(target, header)
                     stats.directories++
-                    skipData(readBlock, roundUp(size))
+                    skipData(roundUp(size))
                 }
                 '2' -> {
                     target.parentFile?.mkdirs()
@@ -114,7 +129,7 @@ object TarGz {
                         log("symlink $name -> $linkName failed: ${e.message}")
                         stats.skipped++
                     }
-                    skipData(readBlock, roundUp(size))
+                    skipData(roundUp(size))
                 }
                 '1' -> {
                     val source = safeJoin(root, linkName)
@@ -127,14 +142,14 @@ object TarGz {
                         log("hardlink $name -> $linkName: source missing")
                         stats.skipped++
                     }
-                    skipData(readBlock, roundUp(size))
+                    skipData(roundUp(size))
                 }
                 '0', '\u0000', '7', 'S' -> {
                     target.parentFile?.mkdirs()
                     target.outputStream().use { out ->
                         var left = size
                         while (left > 0) {
-                            val chunk = readBlock(minOf(left, BLOCK.toLong()).toInt()) ?: throw java.io.EOFException("truncated $name")
+                            val chunk = readBlock(minOf(left, BLOCK.toLong()).toInt())
                             out.write(chunk)
                             left -= chunk.size
                         }
@@ -148,7 +163,7 @@ object TarGz {
                 }
                 else -> {
                     log("skipping tar entry type '$type': $name")
-                    skipData(readBlock, roundUp(size))
+                    skipData(roundUp(size))
                     stats.skipped++
                 }
             }
@@ -173,14 +188,6 @@ object TarGz {
     /** Symlink creation through NIO, so this class stays free of Android-only APIs. */
     private fun androidFreeSymlink(linkTarget: String, link: File) {
         java.nio.file.Files.createSymbolicLink(link.toPath(), java.nio.file.Paths.get(linkTarget))
-    }
-
-    private fun skipData(read: (Int) -> ByteArray?, bytes: Long) {
-        var left = bytes
-        while (left > 0) {
-            val chunk = read(minOf(left, BLOCK.toLong()).toInt()) ?: return
-            left -= chunk.size
-        }
     }
 
     private fun roundUp(size: Long): Long = if (size % BLOCK == 0L) size else size + (BLOCK - size % BLOCK)

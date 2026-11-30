@@ -110,11 +110,12 @@ fi
 # upload, so its own name is the top level inside the zip.
 prefix="$work/bootstrap"
 [ -f "$prefix/bin/node" ] || prefix="$work/bootstrap-prefix"
-# The REH artifact is a directory upload; find it rather than trusting the depth.
-reh_dir="$work/reh/vscode-reh-web-linux-arm64"
-if [ ! -f "$reh_dir/out/server-main.js" ]; then
-	reh_dir="$(dirname "$(dirname "$(grep -rl --include=product.json . "$work/reh" 2>/dev/null | head -n 1)")")"
-fi
+# The REH artifact is a directory upload, so the package sits at whatever depth
+# upload-artifact chose; locate the entry point instead of assuming one.
+reh_main="$(find "$work/reh" -maxdepth 6 -type f -name server-main.js -path '*/out/*' -print -quit 2>/dev/null || true)"
+[ -n "$reh_main" ] || die "REH artifact has no out/server-main.js"
+reh_dir="$(dirname "$(dirname "$reh_main")")"
+note "REH package at ${reh_dir#"$work"/}"
 [ -x "$prefix/bin/node" ] || die "bootstrap artifact has no bin/node"
 [ -f "$prefix/bin/npm" ] || die "bootstrap artifact has no bin/npm"
 [ -f "$reh_dir/out/server-main.js" ] || die "REH artifact has no out/server-main.js"

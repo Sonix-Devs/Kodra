@@ -52,7 +52,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           KODRA_REPO: ${{ github.repository }}
-        run: ./build/kodra/stage-apk-payload.sh kodra/android/app/src/main/assets
+        run: |
+          set -euo pipefail
+          if [ ! -f build/kodra/stage-apk-payload.sh ]; then
+            echo "::error title=payload::build/kodra/stage-apk-payload.sh is missing from the checkout"
+            echo "sparse-checkout contents:" >&2
+            ls -la . build 2>&1 | head -30 >&2
+            exit 1
+          fi
+          bash build/kodra/stage-apk-payload.sh kodra/android/app/src/main/assets
 
       - name: Unit-test the bundle installer
         working-directory: kodra/android

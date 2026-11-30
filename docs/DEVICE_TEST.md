@@ -1,7 +1,7 @@
 # Kodra device checklist
 
 Everything in this file needs a physical Android device. The CI evidence (bootstrap run
-`46280518245`, bootstrap run `46311015291`, APK runs listed in the PR) proves the payload
+`46311015291`, APK run `46408456906`) proves the payload
 runs under Android's bionic userland on a runner; it does not prove SELinux, the app
 sandbox, an OEM kernel, 16 KB pages, or a WebView that is not the runner's.
 
@@ -186,6 +186,59 @@ then repeat steps 1, 2, 4 and 5.
 **Expect:** identical behaviour; no `android:debuggable`, no WebView debugging.
 
 **If it fails, send:** `adb logcat -d` from launch, and the APK's `versionName`.
+
+---
+
+## 14. The first-run dialog and GitHub sign-in
+
+**Do:** launch the app with no saved state (`adb shell pm clear dev.sonixdevs.kodra`
+after step 13, or on a fresh install). Read the dialog. If the build has a GitHub OAuth
+client configured, choose **Continue with GitHub**; otherwise choose **Continue Without
+Signing In** and then open the Accounts menu.
+
+**Expect:** exactly two buttons and no Google/Apple/Microsoft entry. With a client id, the
+browser opens the Device Flow page, the notification shows the code, and after the code is
+entered the Accounts menu shows **GitHub** with your login. Without one, the dialog reports
+that sign-in is not available in this build and the Accounts menu stays empty.
+
+**Proves:** the provider is registered in the extension host and the token survived the trip
+through the Keystore.
+
+**If it fails, send:** `adb logcat -s KodraAuth KodraCredentials`, the text of the dialog, and
+the contents of `$PREFIX/etc/kodra/` (names only — never paste the secret):
+
+```bash
+adb shell run-as dev.sonixdevs.kodra ls -l files/usr/etc/kodra
+```
+
+## 15. The pinned extensions are installed and enabled
+
+**Do:** open the Extensions view and search for `@installed`.
+
+**Expect:** Prettier, Material Icon Theme, Live Server, Go, clangd, Error Lens and Biome,
+each with the version in `docs/EXTENSIONS.md`, and **no Marketplace requests** (the workbench
+has no marketplace configured). Material Icon Theme is selectable from *File Icon Theme*.
+
+**Proves:** the extensions were unpacked from the payload and the extension host scanned them.
+
+**If it fails, send:** the Extensions view screenshot, and
+
+```bash
+adb shell run-as dev.sonixdevs.kodra ls files/usr/lib/node_modules/kodra-reh/extensions
+```
+
+## 16. Discord presence reports what is missing
+
+**Do:** run **Kodra: Discord Presence: Status** from the command palette (or
+`kodra.discord.status`).
+
+**Expect:** `{"sdk":"missing","applicationId":"missing",…}` in this build. With the owner's
+AAR in `app/libs/` and `discord.applicationId` set, the same command reports
+`connected:true` and the activity appears on Discord while a file is open.
+
+**Proves:** the presence channel is authenticated and reachable from the extension host.
+
+**If it fails, send:** `adb logcat -s KodraPresence KodraDiscord` and the command output.
 
 ---
 

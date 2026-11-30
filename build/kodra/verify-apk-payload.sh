@@ -64,8 +64,20 @@ for payload in bootstrap reh-web; do
 	summarize "$payload: $got_size bytes, digest matches"
 done
 
-# The settings the workbench must load unchanged, and the two extension manifests, are small
-# enough to check by name.
+# The settings the workbench has to load *unchanged*: the file in the APK must be the
+# repository's own sample, byte for byte, not a rewritten copy.
+sample="${3:-docs/sample-settings.json}"
+if [ -f "$sample" ]; then
+	want="$(sha256sum "$sample" | cut -d' ' -f1)"
+	got="$(sha256sum "$work/assets/settings.json" 2>/dev/null | cut -d' ' -f1)"
+	if [ "$got" != "$want" ]; then
+		echo "::error title=APK payload::settings.json in the APK ($got) is not $sample ($want)"
+		exit 1
+	fi
+	echo "settings.json: identical to $sample"
+fi
+
+# The two extension manifests are small enough to check by name.
 for expected in settings.json extensions-manifest.properties bundle-manifest.properties; do
 	[ -f "$work/assets/$expected" ] || {
 		echo "::error title=APK payload::assets/$expected is not in the APK"

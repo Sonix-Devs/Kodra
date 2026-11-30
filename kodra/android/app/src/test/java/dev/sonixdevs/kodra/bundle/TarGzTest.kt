@@ -17,7 +17,7 @@ class TarGzTest {
         val dir = temp()
         val stats = TarFixture()
             .dir("bin")
-            .file("bin/node", "#!/bin/sh\necho node\n")
+            .file("bin/node", "#!/bin/sh\necho node\n", mode = 0b111_101_101)
             .file("lib/libz.so", "elf", mode = 0b110_100_100)
             .gzBytes()
             .inputStream()

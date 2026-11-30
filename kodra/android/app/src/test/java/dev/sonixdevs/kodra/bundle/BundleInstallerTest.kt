@@ -22,7 +22,10 @@ class BundleInstallerTest {
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private fun fixture(
-        bootstrap: ByteArray = TarFixture().file("bin/node", "node!").file("bin/bash", "bash!").gzBytes(),
+        bootstrap: ByteArray = TarFixture()
+            .file("bin/node", "node!", mode = 0b111_101_101)
+            .file("bin/bash", "bash!", mode = 0b111_101_101)
+            .gzBytes(),
         reh: ByteArray = TarFixture().file("out/server-main.js", "console.log(1)").gzBytes(),
         version: String = "b1",
         bootstrapSha: String? = null,

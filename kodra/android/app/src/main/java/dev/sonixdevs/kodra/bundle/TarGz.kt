@@ -65,15 +65,21 @@ object TarGz {
         var pendingName: String? = null
         var pendingSize: Long? = null
 
+        var sawEnd = false
         while (true) {
             val header = try {
                 readBlock(BLOCK)
             } catch (e: java.io.EOFException) {
-                // A clean end-of-archive ends the stream; the two zero blocks are not
-                // required by every writer, so a short read here means "done".
+                // Only a missing end-of-archive block ends up here. A stream that stops
+                // mid-archive must fail: extracting half a runtime and calling it success
+                // is how a device ends up with a prefix that starts and cannot run.
+                if (!sawEnd) throw java.io.EOFException("archive ended without an end-of-archive marker")
                 break
             }
-            if (header.all { it == 0.toByte() }) break // end-of-archive marker
+            if (header.all { it == 0.toByte() }) {
+                sawEnd = true
+                break
+            }
 
             val type = header[156].toInt().toChar()
             val rawSize = parseNumber(header, 124, 12)

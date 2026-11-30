@@ -162,6 +162,14 @@ jobs:
           # payload the same way the installer will: concatenate the parts in order, then
           # compare length and digest. A file that AAPT dropped fails here rather than on a
           # device that shows "bootstrap missing".
+          # What the payload looks like on disk and what the APK actually contains. These
+          # two listings are the evidence for every "the file is there but the APK is empty"
+          # report: without them the failure message is the only clue.
+          echo "::notice title=payload-on-disk::$(ls -l kodra/android/app/src/main/assets | tr '\n' ';' | cut -c1-900)"
+          echo "::notice title=apk-size::$(stat -c %s "$apk") bytes"
+          echo "::notice title=apk-assets::$(unzip -l "$apk" | awk '$4 ~ /^assets\// {printf "%s(%s) ", $4, $1}' | cut -c1-900)"
+          echo "::notice title=merged-assets::$(ls -l kodra/android/app/build/intermediates/assets/debug/mergeDebugAssets 2>/dev/null | tr '\n' ';' | cut -c1-900)"
+
           work="$RUNNER_TEMP/apk-payload"
           rm -rf "$work" && mkdir -p "$work"
           unzip -q -o "$apk" 'assets/*' -d "$work"

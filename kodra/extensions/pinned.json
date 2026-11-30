@@ -15,7 +15,9 @@
       "tag": "v12.4.0",
       "asset": "prettier-vscode-12.4.0.vsix",
       "license": "MIT",
-      "why": "Formatting, on device, with a formatter that already runs on the bundled node."
+      "why": "Formatting, on device, with a formatter that already runs on the bundled node.",
+      "sha256": "fb730ea4306d09cdc0a3aaa9e9baae28058cc97a4fbfce8b056b377a0639a9fe",
+      "size": 3643663
     },
     {
       "id": "PKief.material-icon-theme",
@@ -23,7 +25,9 @@
       "tag": "v5.40.0",
       "asset": "material-icon-theme-5.40.0.vsix",
       "license": "MIT",
-      "why": "File icons; the theme stays selectable like any other."
+      "why": "File icons; the theme stays selectable like any other.",
+      "sha256": "55b565f200881abfd807baf9be52fce45fd52fef013ba71b0f8394984ce1ae06",
+      "size": 893199
     },
     {
       "id": "ritwickdey.LiveServer",
@@ -31,7 +35,9 @@
       "tag": "5.7.10",
       "asset": "LiveServer-5.7.10.vsix",
       "license": "MIT",
-      "why": "Serves a page from the device; opened in the Android browser through an Intent."
+      "why": "Serves a page from the device; opened in the Android browser through an Intent.",
+      "sha256": "0f8ef819d4c2007f1bfb3b8efb533e72796e29f06fee600c76d1fb17befb5b95",
+      "size": 5545669
     },
     {
       "id": "golang.go",
@@ -39,7 +45,9 @@
       "tag": "v0.58.0",
       "asset": "go-0.58.0.vsix",
       "license": "MIT",
-      "why": "The Go extension talks to gopls, which the bootstrap builds for bionic."
+      "why": "The Go extension talks to gopls, which the bootstrap builds for bionic.",
+      "sha256": "bc638d118041fe91c2b437c7bc478adac9e1b9525490ab39770f4bf10f58a78d",
+      "size": 812477
     },
     {
       "id": "llvm-vs-code-extensions.vscode-clangd",
@@ -47,7 +55,9 @@
       "tag": "0.6.0",
       "asset": "vscode-clangd-0.6.0.vsix",
       "license": "MIT",
-      "why": "clangd speaks LSP to the clangd binary from the bootstrap; no cpptools binaries."
+      "why": "clangd speaks LSP to the clangd binary from the bootstrap; no cpptools binaries.",
+      "sha256": "7137240a84b7948b07f58cd99b3d1961f5e6223e92641521ce422588f422c42a",
+      "size": 638869
     }
   ]
 }

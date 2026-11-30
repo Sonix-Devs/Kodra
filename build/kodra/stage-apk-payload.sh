@@ -98,10 +98,23 @@ gh api "repos/$repo/actions/artifacts/$reh_id/zip" >"$work/reh.zip"
 unzip -q "$work/reh.zip" -d "$work/reh"
 fi
 
+# upload-artifact always wraps what it stores in one more zip, so an uploaded .zip file
+# arrives as a zip containing that zip. Unwrap when that is what came back.
+nested_zip="$(find "$work/bootstrap" -maxdepth 3 -name '*.zip' -print -quit 2>/dev/null || true)"
+if [ -n "$nested_zip" ]; then
+	note "artifact is wrapped: unpacking $(basename "$nested_zip")"
+	unzip -q "$nested_zip" -d "$work/bootstrap-prefix"
+fi
+
 # The bootstrap artifact is a zip of the prefix root; the REH artifact is a directory
 # upload, so its own name is the top level inside the zip.
 prefix="$work/bootstrap"
+[ -f "$prefix/bin/node" ] || prefix="$work/bootstrap-prefix"
+# The REH artifact is a directory upload; find it rather than trusting the depth.
 reh_dir="$work/reh/vscode-reh-web-linux-arm64"
+if [ ! -f "$reh_dir/out/server-main.js" ]; then
+	reh_dir="$(dirname "$(dirname "$(grep -rl --include=product.json . "$work/reh" 2>/dev/null | head -n 1)")")"
+fi
 [ -x "$prefix/bin/node" ] || die "bootstrap artifact has no bin/node"
 [ -f "$prefix/bin/npm" ] || die "bootstrap artifact has no bin/npm"
 [ -f "$reh_dir/out/server-main.js" ] || die "REH artifact has no out/server-main.js"

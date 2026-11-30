@@ -19,6 +19,7 @@ work="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/kodra-payload"
 # as annotations, because the job log itself cannot be read from where this is developed.
 log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/kodra-stage-apk.log"
 mkdir -p "$(dirname "$log")"
+: >"$log"  # a fresh run must not relay a previous run's tail
 exec > >(tee -a "$log") 2>&1
 on_error() {
 	rc=$?
@@ -122,6 +123,25 @@ note "REH package at ${reh_dir#"$work"/}"
 command -v file >/dev/null && file -b "$prefix/bin/node" | grep -q 'ARM aarch64' \
 	|| note "warning: bin/node does not identify as aarch64"
 
+# The REH package is built for glibc/aarch64 runners. Three kinds of freight are dead
+# weight on a bionic device, and the first is the largest file in the archive:
+#   node          the glibc binary — the device runs the prefix's bionic node instead
+#   bin/          shell wrappers that exec that node
+#   prebuilds/**  per-platform binary addons, none of which can load on Android
+# Removing them is not an optimisation for its own sake: AAPT2 dropped the 213 MB archive
+# from the APK entirely, and a payload the build silently discards is worse than a small one.
+if [ -f "$reh_dir/node" ]; then
+	rm -f "$reh_dir/node"
+	note "pruned the glibc node binary from the REH package"
+fi
+rm -rf "$reh_dir/bin"
+find "$reh_dir" -type d -name prebuilds -prune -exec rm -rf {} + 2>/dev/null || true
+find "$reh_dir" -type f -name '*.map' -delete 2>/dev/null || true
+# A .node file that is neither the bionic pty.node nor a pure-JS package's build leftover
+# would fail to load on the device; list whatever survived so it is visible in the log.
+survivors="$(find "$reh_dir" -name '*.node' -not -path '*/node-pty/*' | head -n 20)"
+[ -n "$survivors" ] && printf '%s\n' "$survivors" | sed 's/^/stage-apk-payload: surviving native module /' >&2
+
 # node-pty: the REH package ships glibc prebuilds. The bionic build from the prefix is
 # the only one that can load on the device, so it replaces the package's own binary and
 # the prebuilds are removed — a loader that finds a prebuild first would never reach it.
@@ -140,18 +160,49 @@ native_modules="$(cd "$reh_dir" && find . -path ./node_modules/.cache -prune -o 
 printf '%s\n' "$native_modules" | sed 's/^/stage-apk-payload: native module /' >&2
 
 # One container format for both payloads: same extractor, same verification path.
-tar -czf "$assets/bootstrap.tar.gz" -C "$prefix" .
-tar -czf "$assets/reh-web.tar.gz" -C "$reh_dir" .
+# A payload larger than 90 MiB is split: AAPT2 silently dropped a 213 MB asset from the
+# APK, and parts of a comfortable size are the shape that survives packaging.
+rm -f "$assets"/bootstrap*.tar.gz "$assets"/reh-web*.tar.gz "$assets"/*.part
+stage_payload() { # name, source tar
+	local name="$1" src="$2" limit=$((90 * 1024 * 1024)) file
+	mv "$src" "$assets/$name.tar.gz"
+	if [ "$(stat -c %s "$assets/$name.tar.gz")" -gt "$limit" ]; then
+		split -b 90M -d -a 3 "$assets/$name.tar.gz" "$assets/$name.part"
+		rm -f "$assets/$name.tar.gz"
+		note "$name: $(stat -c %s "$assets/$name.part000") bytes per part, $(ls "$assets"/"$name".part* | wc -l) parts"
+	else
+		note "$name: $(stat -c %s "$assets/$name.tar.gz") bytes, one asset"
+	fi
+	# The manifest names exactly the files that exist, so the installer never guesses.
+	# `part*` stays literal when nothing was split; `|| continue` keeps the substitution's
+	# exit status at 0, which `set -e` would otherwise read as a failure.
+	{ printf '%s\n' "$assets/$name.tar.gz"; ls "$assets"/"$name".part* 2>/dev/null || true; } |
+		while IFS= read -r file; do
+			[ -f "$file" ] || continue
+			basename "$file"
+		done
+}
+
+tar -czf "$work/bootstrap.tar.gz" -C "$prefix" .
+tar -czf "$work/reh-web.tar.gz" -C "$reh_dir" .
 
 {
 	echo "bundle.version=bootstrap-$bootstrap_run-$bootstrap_id-reh-$reh_run-$reh_id"
-	for asset in bootstrap.tar.gz reh-web.tar.gz; do
-		echo "$asset.sha256=$(sha256sum "$assets/$asset" | cut -d' ' -f1)"
-		echo "$asset.size=$(stat -c %s "$assets/$asset")"
+	for name in bootstrap reh-web; do
+		parts="$(stage_payload "$name" "$work/$name.tar.gz")"
+		: >"$work/$name.joined"
+		for part in $parts; do cat "$assets/$part" >>"$work/$name.joined"; done
+		echo "payload.$name.sha256=$(sha256sum "$work/$name.joined" | cut -d' ' -f1)"
+		echo "payload.$name.size=$(stat -c %s "$work/$name.joined")"
+		i=0
+		for part in $parts; do
+			echo "payload.$name.part.$i=$part"
+			i=$((i + 1))
+		done
 	done
 } >"$assets/bundle-manifest.properties"
 
 note "manifest:"
 sed 's/^/  /' "$assets/bundle-manifest.properties" >&2
-du -h "$assets"/*.tar.gz >&2
+ls -la "$assets" | sed 's/^/stage-apk-payload: /' >&2
 rm -rf "$work"

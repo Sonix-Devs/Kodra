@@ -31,8 +31,9 @@ class BundleInstaller(
     class VerificationException(message: String) : IllegalStateException(message)
 
     companion object {
-        const val BOOTSTRAP = "bootstrap.tar.gz"
-        const val REH = "reh-web.tar.gz"
+        /** Payload names as the manifest spells them. */
+        const val BOOTSTRAP = "bootstrap"
+        const val REH = "reh-web"
         private const val MARKER = "bootstrap/version"
     }
 
@@ -101,18 +102,24 @@ class BundleInstaller(
         }
     }
 
-    /** Streams [asset] to staging, hashing as it goes. Returns the staged file. */
+    /** Streams a payload's parts to staging, hashing as it goes. Returns the staged file. */
     private fun verify(
-        asset: String,
+        payload: String,
         manifest: BundleManifest,
         staging: File,
         onPercent: (Int) -> Unit,
     ): File {
-        val entry = manifest.entry(asset)
-        val target = File(staging, asset)
+        val entry = manifest.entry(payload)
+        val target = File(staging, "$payload.tar.gz")
         val digest = MessageDigest.getInstance("SHA-256")
         var written = 0L
-        assets.open(asset).use { input ->
+        // Parts are concatenated in the order the manifest lists them; the digest and the
+        // length are those of the whole payload, so a missing or reordered part fails here
+        // rather than inside the extractor.
+        val joined = java.io.SequenceInputStream(
+            java.util.Collections.enumeration(entry.parts.map { assets.open(it) })
+        )
+        joined.use { input ->
             target.outputStream().use { out ->
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
@@ -126,11 +133,11 @@ class BundleInstaller(
             }
         }
         if (written != entry.size) {
-            throw VerificationException("$asset is $written bytes, manifest says ${entry.size}")
+            throw VerificationException("$payload is $written bytes, manifest says ${entry.size}")
         }
         val actual = digest.digest().joinToString("") { "%02x".format(it) }
         if (actual != entry.sha256) {
-            throw VerificationException("$asset sha256 is $actual, manifest says ${entry.sha256}")
+            throw VerificationException("$payload sha256 is $actual, manifest says ${entry.sha256}")
         }
         return target
     }

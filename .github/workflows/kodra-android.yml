@@ -135,34 +135,47 @@ jobs:
       - name: Verify the APK carries the payload
         run: |
           set -euo pipefail
-          apk="$(ls kodra/android/app/build/outputs/apk/debug/*.apk | head -n 1)"
-          echo "apk: $apk ($(stat -c %s "$apk") bytes)" | tee -a "$GITHUB_STEP_SUMMARY"
-          listing="$(unzip -l "$apk")"
-          echo "$listing" | grep -E "assets/" | head -n 20
-          for asset in bootstrap.tar.gz reh-web.tar.gz bundle-manifest.properties; do
-            if ! grep -q "assets/$asset" <<<"$listing"; then
-              echo "::error title=APK payload::assets/$asset is not in the APK"
-              # Annotations, not stderr: this environment cannot read the job log.
-              ls -la kodra/android/app/src/main/assets | while read -r l; do
-                echo "::notice title=payload-on-disk::${l:0:200}"; done
-              echo "$listing" | grep -E "assets/" | head -n 20 | while read -r l; do
-                echo "::notice title=payload-in-apk::${l:0:200}"; done
-              ls -la kodra/android/app/build/outputs/apk/debug/ | while read -r l; do
-                echo "::notice title=apk-candidates::${l:0:200}"; done
-              exit 1
-            fi
-          done
-          # The entries must be stored, not deflated into something the installer cannot
-          # stream: compare the uncompressed size in the archive with the manifest.
+          apk="$(ls kodra/android/app/build/outputs/apk/debug/app-debug.apk)"
           manifest="kodra/android/app/src/main/assets/bundle-manifest.properties"
-          for asset in bootstrap.tar.gz reh-web.tar.gz; do
-            want="$(grep "^$asset.size=" "$manifest" | cut -d= -f2)"
-            got="$(awk -v a="assets/$asset" '$4 == a { print $1 }' <<<"$listing")"
-            if [ "$want" != "$got" ]; then
-              echo "::error title=APK payload::$asset is $got bytes in the APK, manifest says $want"
+          echo "apk: $apk ($(stat -c %s "$apk") bytes)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          # Extract what actually went into the APK — not what is on disk — and check the
+          # payload the same way the installer will: concatenate the parts in order, then
+          # compare length and digest. A file that AAPT dropped fails here rather than on a
+          # device that shows "bootstrap missing".
+          work="$RUNNER_TEMP/apk-payload"
+          rm -rf "$work" && mkdir -p "$work"
+          unzip -q -o "$apk" 'assets/*' -d "$work"
+          ls -la "$work/assets" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          for payload in bootstrap reh-web; do
+            want_sha="$(grep "^payload.$payload.sha256=" "$manifest" | cut -d= -f2)"
+            want_size="$(grep "^payload.$payload.size=" "$manifest" | cut -d= -f2)"
+            parts="$(grep "^payload.$payload.part." "$manifest" | sort -t. -k4,4n | cut -d= -f2)"
+            [ -n "$parts" ] || { echo "::error title=APK payload::$payload lists no parts"; exit 1; }
+            : >"$work/$payload.joined"
+            for part in $parts; do
+              src="$work/assets/$part"
+              if [ ! -f "$src" ]; then
+                echo "::error title=APK payload::$part is not in the APK"
+                echo "entries present:" | tee -a "$GITHUB_STEP_SUMMARY"
+                ls -la "$work/assets" | tee -a "$GITHUB_STEP_SUMMARY"
+                exit 1
+              fi
+              cat "$src" >>"$work/$payload.joined"
+            done
+            got_size="$(stat -c %s "$work/$payload.joined")"
+            got_sha="$(sha256sum "$work/$payload.joined" | cut -d' ' -f1)"
+            if [ "$got_size" != "$want_size" ]; then
+              echo "::error title=APK payload::$payload is $got_size bytes, manifest says $want_size"
               exit 1
             fi
-            echo "$asset: $got bytes, digest and size recorded" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$got_sha" != "$want_sha" ]; then
+              echo "::error title=APK payload::$payload sha256 is $got_sha, manifest says $want_sha"
+              exit 1
+            fi
+            echo "$payload: $got_size bytes over $(echo "$parts" | wc -l) part(s), digest matches" \
+              | tee -a "$GITHUB_STEP_SUMMARY"
           done
 
       - name: Upload APK

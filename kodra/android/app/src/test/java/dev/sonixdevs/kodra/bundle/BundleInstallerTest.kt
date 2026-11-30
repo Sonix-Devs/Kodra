@@ -29,20 +29,34 @@ class BundleInstallerTest {
         reh: ByteArray = TarFixture().file("out/server-main.js", "console.log(1)").gzBytes(),
         version: String = "b1",
         bootstrapSha: String? = null,
+        splitReh: Boolean = false,
     ): Map<String, ByteArray> {
+        val files = HashMap<String, ByteArray>()
         val manifest = buildString {
             appendLine("bundle.version=$version")
-            appendLine("bootstrap.tar.gz.sha256=${bootstrapSha ?: sha(bootstrap)}")
-            appendLine("bootstrap.tar.gz.size=${bootstrap.size}")
-            appendLine("reh-web.tar.gz.sha256=${sha(reh)}")
-            appendLine("reh-web.tar.gz.size=${reh.size}")
+            appendLine("payload.bootstrap.sha256=${bootstrapSha ?: sha(bootstrap)}")
+            appendLine("payload.bootstrap.size=${bootstrap.size}")
+            appendLine("payload.bootstrap.part.0=bootstrap.tar.gz")
+            files["bootstrap.tar.gz"] = bootstrap
+            if (splitReh) {
+                // Two parts, listing order and digest as CI writes them for a split payload.
+                val cut = reh.size / 2
+                files["reh-web.part000"] = reh.copyOfRange(0, cut)
+                files["reh-web.part001"] = reh.copyOfRange(cut, reh.size)
+                appendLine("payload.reh-web.sha256=${sha(reh)}")
+                appendLine("payload.reh-web.size=${reh.size}")
+                appendLine("payload.reh-web.part.0=reh-web.part000")
+                appendLine("payload.reh-web.part.1=reh-web.part001")
+            } else {
+                files["reh-web.tar.gz"] = reh
+                appendLine("payload.reh-web.sha256=${sha(reh)}")
+                appendLine("payload.reh-web.size=${reh.size}")
+                appendLine("payload.reh-web.part.0=reh-web.tar.gz")
+            }
             appendLine("build.run=12345")
         }
-        return mapOf(
-            BundleManifest.ASSET to manifest.toByteArray(),
-            BundleInstaller.BOOTSTRAP to bootstrap,
-            BundleInstaller.REH to reh,
-        )
+        files[BundleManifest.ASSET] = manifest.toByteArray()
+        return files
     }
 
     private fun installer(files: Map<String, ByteArray>, dir: File, appVersion: String = "1.0") =
@@ -115,7 +129,7 @@ class BundleInstallerTest {
         val dir = Files.createTempDirectory("kodra-install").toFile()
         val bootstrap = TarFixture().file("bin/node", "node!").gzBytes()
         val files = fixture(bootstrap = bootstrap).toMutableMap()
-        files[BundleInstaller.BOOTSTRAP] = bootstrap.copyOf(bootstrap.size - 8)
+        files["bootstrap.tar.gz"] = bootstrap.copyOf(bootstrap.size - 8)
         try {
             installer(files, dir).installIfNeeded()
             fail("expected a verification failure")
@@ -125,13 +139,35 @@ class BundleInstallerTest {
     }
 
     @Test
+    fun `a payload split across parts is joined before it is verified`() {
+        val dir = Files.createTempDirectory("kodra-install").toFile()
+        val layout = installer(fixture(splitReh = true), dir).installIfNeeded()
+        assertEquals("console.log(1)", File(layout.reh, "out/server-main.js").readText())
+    }
+
+    @Test
+    fun `a missing part fails instead of installing half a server`() {
+        val dir = Files.createTempDirectory("kodra-install").toFile()
+        val files = fixture(splitReh = true).toMutableMap()
+        files.remove("reh-web.part001")
+        try {
+            installer(files, dir).installIfNeeded()
+            fail("expected a failure")
+        } catch (e: Exception) {
+            // Any failure is acceptable here; what matters is that nothing was installed.
+            assertFalse(File(dir, "usr/lib/node_modules/kodra-reh/out/server-main.js").exists())
+        }
+    }
+
+    @Test
     fun `manifest without an entry is rejected by name`() {
         val dir = Files.createTempDirectory("kodra-install").toFile()
         val files = fixture().toMutableMap()
         files[BundleManifest.ASSET] = """
             bundle.version=b1
-            bootstrap.tar.gz.sha256=${sha(files.getValue(BundleInstaller.BOOTSTRAP))}
-            bootstrap.tar.gz.size=${files.getValue(BundleInstaller.BOOTSTRAP).size}
+            payload.bootstrap.sha256=${sha(files.getValue("bootstrap.tar.gz"))}
+            payload.bootstrap.size=${files.getValue("bootstrap.tar.gz").size}
+            payload.bootstrap.part.0=bootstrap.tar.gz
         """.trimIndent().toByteArray()
         try {
             installer(files, dir).installIfNeeded()

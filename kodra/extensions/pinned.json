@@ -66,6 +66,7 @@
       "license": "MIT",
       "build": {
         "commands": [
+          "npm ci --no-audit --no-fund --loglevel=error",
           "npm run vscode:prepublish"
         ],
         "keep": [
@@ -79,6 +80,28 @@
       },
       "why": "Inline diagnostics; pure JavaScript after its own webpack build.",
       "sha256": "09fbd047395081c12f1044128e31cda3918186b2de4f171bbbe69aee5e671fd1"
+    },
+    {
+      "id": "biomejs.biome",
+      "repo": "biomejs/biome-vscode",
+      "tag": "v3.8.1",
+      "license": "MIT OR Apache-2.0",
+      "sha256": "9b3da115a794d858691c937a189b52615de148d06b900f7be4716a2d04c5c4f4",
+      "build": {
+        "commands": [
+          "corepack enable || true",
+          "pnpm install --frozen-lockfile --ignore-scripts",
+          "pnpm run build"
+        ],
+        "keep": [
+          "package.json",
+          "out",
+          "README.md",
+          "LICENSE-MIT",
+          "LICENSE-APACHE"
+        ]
+      },
+      "why": "Lints and formats through the biome binary from the bootstrap; --ignore-scripts skips a native tree-sitter binding the wasm path never loads."
     }
   ]
 }

@@ -108,6 +108,7 @@ was installed in `extensions-manifest.properties`. The payload digest covers the
 | `golang.go` | `v0.58.0` | MIT | pinned, fetched in CI |
 | `llvm-vs-code-extensions.vscode-clangd` | `0.6.0` | MIT | pinned, fetched in CI |
 | `usernamehw.errorlens` | `v3.29.0` | MIT | pinned, **built from source** (`npm ci` + webpack), entry `dist/extension.js` checked |
+| `biomejs.biome` | `v3.8.1` | MIT OR Apache-2.0 | pinned, **built from source** (pnpm, `--ignore-scripts`), `out/main.js` + wasm checked |
 
 Digests are pinned on the second run: the releases are served from a CDN host this
 development environment cannot reach, so the first CI run reports each digest as an
@@ -119,8 +120,7 @@ fetcher downloads `codeload.github.com/<repo>/tar.gz/<tag>`, checks the digest, 
 build commands the extension declares, prunes dev dependencies, copies the files the pin
 lists as `keep`, and fails unless the declared entry point exists afterwards.
 
-Still to do: Biome (`v3.8.1`, source build — its package.json has no prepublish step yet to
-verify), Draw.io (`GPL-3.0`, needs a licence review before it can ship), the Python family
+Still to do: Draw.io (`GPL-3.0`, needs a licence review before it can ship), the Python family
 (`vscode-python` + debugpy + python-envs, with basedpyright instead of Pylance), Docker,
 anycode, and Discord — the last two also need the owner for an application id.
 

@@ -47,7 +47,7 @@ for e in doc["extensions"]:
     print("\x1f".join([
         e["id"], e["repo"], e["tag"], e.get("asset", ""), e.get("license", ""), e.get("sha256", ""),
         e.get("source") or e.get("asset") or "",
-        "|".join(build["commands"]) if build else "",
+        "\x1e".join(build["commands"]) if build else "",
         ",".join(build.get("keep", [])) if build else "",
     ]))
 PY
@@ -84,11 +84,6 @@ while IFS=$'\x1f' read -r id repo tag asset license want_sha source_file build_c
 		case "${declared,,}" in "${license,,}") ;; *) fail "$id: declares '$declared', pinned '$license'" ;; esac
 
 		pushd "$tree" >/dev/null
-		if [ -f package-lock.json ]; then
-			npm ci --no-audit --no-fund --loglevel=error || fail "$id: npm ci failed"
-		else
-			npm install --no-audit --no-fund --loglevel=error || fail "$id: npm install failed"
-		fi
 		# Split on newlines, not on spaces: a build command is a shell command line
 		# (`npm run vscode:prepublish`), and word splitting would turn it into three.
 		while IFS= read -r command; do
@@ -97,8 +92,9 @@ while IFS=$'\x1f' read -r id repo tag asset license want_sha source_file build_c
 			eval "$command" || fail "$id: '$command' failed"
 			# The trailing newline matters: `read` reports EOF for a last line without one and
 			# the loop skips that line entirely — which silently skipped the only command.
-		done < <(printf '%s\n' "$build_commands" | tr '|' '\n')
-		npm prune --omit=dev --no-audit --no-fund --loglevel=error || true
+		done < <(printf '%s\n' "$build_commands" | tr '\036' '\n')
+		# Pruning is npm-specific and optional: a pnpm tree must not be touched by npm.
+		[ -f package-lock.json ] && npm prune --omit=dev --no-audit --no-fund --loglevel=error || true
 		popd >/dev/null
 
 		target="$out/$id"

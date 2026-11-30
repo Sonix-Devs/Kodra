@@ -500,6 +500,36 @@ jobs:
             ci_notice "pack" "no prefix produced; nothing to pack"
           fi
 
+      - name: Serve the workbench and drive a terminal (Android userland)
+        # Written but not yet green: it must not block the payload build until it is.
+        # This is the only place the REH server, the bionic node, node-pty and git run in
+        # the same userland the app provides, which is what a desktop CI cannot show.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          . kodra/bootstrap/lib/ci.sh
+          rootfs="build-out/rootfs"
+          prefix="/data/data/dev.sonixdevs.kodra/files/usr"
+          id="$(gh api "repos/${{ github.repository }}/actions/artifacts?name=vscode-reh-web-linux-arm64&per_page=20" \
+            --jq '[.artifacts[]|select(.expired|not)][0].id // empty')"
+          if [ -z "$id" ]; then ci_notice "smoke-server" "no REH artifact yet; skipping"; exit 0; fi
+          mkdir -p build-out/smoke
+          gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > build-out/smoke/reh.zip
+          unzip -q build-out/smoke/reh.zip -d build-out/smoke/reh
+          main="$(find build-out/smoke/reh -name server-main.js -path '*/out/*' | head -n1)"
+          reh="$(dirname "$(dirname "$main")")"
+          install -D "$rootfs$prefix/lib/node_modules/node-pty/build/Release/pty.node" \
+            "$reh/node_modules/node-pty/build/Release/pty.node" || true
+          rm -rf "$reh/node_modules/node-pty/prebuilds"
+          mkdir -p "$rootfs$prefix/opt/smoke"
+          cp -a "$reh" "$rootfs$prefix/opt/smoke/reh"
+          cp -a kodra/bootstrap/lib "$rootfs$prefix/opt/smoke/lib"
+          cp kodra/bootstrap/smoke-server.sh "$rootfs$prefix/opt/smoke/"
+          ./kodra/bootstrap/android-runtime.sh run "$prefix/bin/bash" \
+            "$prefix/opt/smoke/smoke-server.sh" "$prefix" "$prefix/opt/smoke/reh" "$prefix/tmp/smoke"
+
       - name: Upload bootstrap
         if: always()
         uses: actions/upload-artifact@v7.0.2

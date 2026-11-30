@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# Runtime smoke inside the Android userland: start the unpacked server with the bionic
+# node, talk to it over loopback with the connection token, and run commands through a
+# real PTY — the same path the integrated terminal uses.
+#
+# Everything here is what a desktop CI cannot check: bionic's linker resolving the REH
+# server's dependencies, the node-pty addon loading inside Android, and git executing
+# under the same environment the app gives it.
+#
+# Usage: smoke-server.sh <prefix> <reh-package-dir> <workspace>
+# Called from the bootstrap workflow via android-runtime.sh (chroot), so the paths are
+# device paths and `node` is the prefix's bionic build.
+set -euo pipefail
+
+prefix="${1:?prefix}"
+reh="${2:?reh package}"
+work="${3:?workspace}"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$here/lib/ci.sh" 2>/dev/null || true
+
+node="$prefix/bin/node"
+main="$reh/out/server-main.js"
+token_file="$work/token"
+server_log="$work/server.log"
+mkdir -p "$work/home" "$work/user-data" "$work/extensions"
+[ -x "$node" ] || { ci_error "smoke-server" "no bionic node at $node" || echo "no node"; exit 1; }
+[ -f "$main" ] || { ci_error "smoke-server" "no server entry point at $main" || echo "no server"; exit 1; }
+
+printf '%s' "${KODRA_TOKEN:-$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')}" >"$token_file"
+chmod 600 "$token_file"
+
+export HOME="$work/home" PREFIX="$prefix" TMPDIR="$prefix/tmp"
+export LD_LIBRARY_PATH="$prefix/lib"
+export PATH="$prefix/bin:/system/bin:/system/xbin"
+export NODE_PATH="$prefix/lib/node_modules"
+export TERM=xterm-256color
+
+server_pid=""
+cleanup() {
+	[ -n "$server_pid" ] && kill "$server_pid" 2>/dev/null || true
+	[ -n "$server_pid" ] && wait "$server_pid" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+# --- 1. the server starts at all, under bionic ------------------------------
+"$node" "$main" --host 127.0.0.1 --port 0 \
+	--connection-token-file "$token_file" \
+	--user-data-dir "$work/user-data" \
+	--extensions-dir "$work/extensions" >"$server_log" 2>&1 &
+server_pid=$!
+
+port=""
+for _ in $(seq 1 120); do
+	port="$(grep -oE 'Server bound to 127\.0\.0\.1:[0-9]+' "$server_log" | head -n1 | grep -oE '[0-9]+$' || true)"
+	[ -n "$port" ] && break
+	port="$(grep -oE 'http://127\.0\.0\.1:[0-9]+' "$server_log" | head -n1 | grep -oE '[0-9]+$' || true)"
+	[ -n "$port" ] && break
+	if ! kill -0 "$server_pid" 2>/dev/null; then
+		ci_error "smoke-server" "the server exited before binding: $(tail -n 5 "$server_log" | tr '\n' ' ')"
+		exit 1
+	fi
+	sleep 1
+done
+if [ -z "$port" ]; then
+	ci_error "smoke-server" "no bound port after 120s: $(tail -n 8 "$server_log" | tr '\n' ' ')"
+	exit 1
+fi
+ci_notice "smoke-server" "server bound on 127.0.0.1:$port"
+
+# --- 2. the workbench is served, and the token is enforced ------------------
+# A node client rather than curl: the prefix has no curl, and using the same runtime keeps
+# this honest about what the device can do.
+check_http() {
+	"$node" - "$@" <<'NODE'
+const http = require('http');
+const [port, token, path, expect] = process.argv.slice(2);
+const req = http.get({ host: '127.0.0.1', port: Number(port), path }, (res) => {
+	let body = '';
+	res.on('data', (d) => (body += d));
+	res.on('end', () => {
+		console.log(res.statusCode, body.length, body.includes('workbench') ? 'has-workbench' : 'no-workbench');
+		if (expect === 'ok' && res.statusCode !== 200) process.exit(2);
+		if (expect === 'denied' && res.statusCode === 200) process.exit(3);
+	});
+});
+req.on('error', (e) => { console.log('error', e.message); process.exit(4); });
+NODE
+}
+
+denied="$(check_http "$port" "" "/" denied)"
+ci_notice "smoke-server" "without the token: $denied"
+allowed="$(check_http "$port" "t" "/?tkn=$(cat "$token_file")" ok)"
+ci_notice "smoke-server" "with the token: $allowed"
+case "$allowed" in
+*has-workbench*) ;;
+*)
+	ci_error "smoke-server" "the workbench HTML was not served with the token: $allowed"
+	exit 1
+	;;
+esac
+
+# --- 3. a real PTY, a real shell, real programs -----------------------------
+"$node" - "$prefix" "$work" <<'NODE'
+const path = require('path');
+const [prefix, work] = process.argv.slice(2);
+const pty = require(path.join(prefix, 'lib/node_modules/node-pty'));
+const shell = path.join(prefix, 'bin/bash');
+const term = pty.spawn(shell, ['-lc', [
+  'echo PTY_OK',
+  'git --version',
+  'mkdir -p ' + work + '/repo && cd ' + work + '/repo',
+  'git init -q . && git -c user.email=k@kodra.invalid -c user.name=Kodra commit -q --allow-empty -m smoke',
+  'git log --format=%s -1',
+  'echo DONE',
+].join('; ')], {
+  name: 'xterm-256color', cols: 100, rows: 30, cwd: work,
+  env: { ...process.env, TERM: 'xterm-256color' },
+});
+let out = '';
+const timer = setTimeout(() => { console.log(out); console.log('TIMEOUT'); process.exit(5); }, 120000);
+term.onData((d) => {
+  out += d;
+  if (out.includes('DONE')) {
+    clearTimeout(timer);
+    console.log(out.split('\n').filter((l) => l.trim()).slice(-8).join('\n'));
+    term.kill();
+    const ok = out.includes('PTY_OK') && /git version 2\.\d+/.test(out) && out.includes('smoke');
+    process.exit(ok ? 0 : 6);
+  }
+});
+NODE
+pty_rc=$?
+if [ "$pty_rc" -ne 0 ]; then
+	ci_error "smoke-server" "PTY/git check failed with $pty_rc"
+	exit 1
+fi
+ci_notice "smoke-server" "PTY, bash, git init/commit/log all ran inside the Android userland"
+
+# --- 4. clone over a local path (no network in the chroot) ------------------
+"$node" - "$prefix" "$work" <<'NODE'
+const path = require('path');
+const { execFileSync } = require('child_process');
+const [prefix, work] = process.argv.slice(2);
+const git = path.join(prefix, 'bin/git');
+const env = { ...process.env };
+execFileSync(git, ['clone', '-q', path.join(work, 'repo'), path.join(work, 'clone')], { env, stdio: 'inherit' });
+const log = execFileSync(git, ['-C', path.join(work, 'clone'), 'log', '--format=%s', '-1'], { env }).toString().trim();
+console.log('cloned commit:', log);
+if (log !== 'smoke') process.exit(7);
+NODE
+ci_notice "smoke-server" "git clone of a local repository works"

@@ -92,6 +92,31 @@ Requested: port 5.9.2's logic unchanged and replace only the transport.
   under that licence and is therefore never committed — it is injected at build time from
   the owner's drop, like the keystore.
 
+## Pinned third-party extensions (no Marketplace)
+
+`kodra/extensions/pinned.json` is the register: each entry names a GitHub repository, an
+exact tag and the release asset that tag published. `build/kodra/fetch-extensions.sh`
+downloads that asset, checks the sha256 when one is pinned, refuses the extension if its
+`package.json` license differs from the pin, unpacks it into the REH tree and records what
+was installed in `extensions-manifest.properties`. The payload digest covers the result.
+
+| extension | tag | license | status |
+| --- | --- | --- | --- |
+| `esbenp.prettier-vscode` | `v12.4.0` | MIT | pinned, fetched in CI |
+| `PKief.material-icon-theme` | `v5.40.0` | MIT | pinned, fetched in CI |
+| `ritwickdey.LiveServer` | `5.7.10` | MIT | pinned, fetched in CI |
+| `golang.go` | `v0.58.0` | MIT | pinned, fetched in CI |
+| `llvm-vs-code-extensions.vscode-clangd` | `0.6.0` | MIT | pinned, fetched in CI |
+
+Digests are pinned on the second run: the releases are served from a CDN host this
+development environment cannot reach, so the first CI run reports each digest as an
+annotation (`unpinned digest for …`) and the next commit copies it into the pin file. Until
+then the tag is the pin and the payload manifest records the digest that was installed.
+
+Still to do, in the owner's order: Error Lens, Biome, Draw.io (GPL-3.0, licence review
+first), Python + debugpy + python-envs (basedpyright, not Pylance), Docker, anycode, and
+Discord — these publish no release asset, so each needs a pinned source build.
+
 ## Kodra's own built-in extensions
 
 Two extensions are part of the payload rather than installed from anywhere. Both live in

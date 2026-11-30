@@ -179,6 +179,26 @@ else
 fi
 rm -rf "${reh_dir:?}/extensions/github-authentication"
 
+# Pinned third-party extensions. They come from GitHub release assets of an exact tag —
+# never the Marketplace — and the fetch refuses an asset whose declared licence differs
+# from the pin, so the payload's contents are reviewable before they are installed.
+repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+if [ -x "$repo_root/build/kodra/fetch-extensions.sh" ]; then
+	rm -rf "$work/extensions"
+	"$repo_root/build/kodra/fetch-extensions.sh" "$work/extensions" ||
+		printf '::error title=extensions::the pinned extensions could not be fetched\n'
+	for ext in "$work/extensions"/*/; do
+		[ -d "$ext" ] || continue
+		name="$(basename "$ext")"
+		rm -rf "${reh_dir:?}/extensions/$name"
+		cp -a "$ext" "$reh_dir/extensions/$name"
+	done
+	note "third-party extensions in the payload: $(ls "$reh_dir/extensions" | tr '\n' ' ')"
+	if [ -f "$work/extensions/extensions-manifest.properties" ]; then
+		cp "$work/extensions/extensions-manifest.properties" "$assets/extensions-manifest.properties"
+	fi
+fi
+
 # One container format for both payloads: same extractor, same verification path.
 # A payload larger than 90 MiB is split: AAPT2 silently dropped a 213 MB asset from the
 # APK, and parts of a comfortable size are the shape that survives packaging.

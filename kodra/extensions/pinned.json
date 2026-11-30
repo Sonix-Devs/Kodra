@@ -1,0 +1,53 @@
+{
+  "$comment": [
+    "Third-party extensions that ride in the Kodra payload. Never the Marketplace: every",
+    "entry names a GitHub repository, a pinned tag and the release asset that tag carries.",
+    "`sha256` empty means CI has not pinned it yet: the fetch then records the digest it",
+    "saw as an annotation so the next commit can pin it, and the payload manifest always",
+    "carries what was actually installed.",
+    "`license` is the value the extension declares; fetch-extensions.sh fails the build when",
+    "it does not match the pin, so a tag cannot quietly change terms."
+  ],
+  "extensions": [
+    {
+      "id": "esbenp.prettier-vscode",
+      "repo": "prettier/prettier-vscode",
+      "tag": "v12.4.0",
+      "asset": "prettier-vscode-12.4.0.vsix",
+      "license": "MIT",
+      "why": "Formatting, on device, with a formatter that already runs on the bundled node."
+    },
+    {
+      "id": "PKief.material-icon-theme",
+      "repo": "material-extensions/vscode-material-icon-theme",
+      "tag": "v5.40.0",
+      "asset": "material-icon-theme-5.40.0.vsix",
+      "license": "MIT",
+      "why": "File icons; the theme stays selectable like any other."
+    },
+    {
+      "id": "ritwickdey.LiveServer",
+      "repo": "ritwickdey/vscode-live-server",
+      "tag": "5.7.10",
+      "asset": "LiveServer-5.7.10.vsix",
+      "license": "MIT",
+      "why": "Serves a page from the device; opened in the Android browser through an Intent."
+    },
+    {
+      "id": "golang.go",
+      "repo": "golang/vscode-go",
+      "tag": "v0.58.0",
+      "asset": "go-0.58.0.vsix",
+      "license": "MIT",
+      "why": "The Go extension talks to gopls, which the bootstrap builds for bionic."
+    },
+    {
+      "id": "llvm-vs-code-extensions.vscode-clangd",
+      "repo": "clangd/vscode-clangd",
+      "tag": "0.6.0",
+      "asset": "vscode-clangd-0.6.0.vsix",
+      "license": "MIT",
+      "why": "clangd speaks LSP to the clangd binary from the bootstrap; no cpptools binaries."
+    }
+  ]
+}

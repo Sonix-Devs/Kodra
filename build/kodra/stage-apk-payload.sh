@@ -20,19 +20,24 @@ work="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/kodra-payload"
 log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/kodra-stage-apk.log"
 mkdir -p "$(dirname "$log")"
 : >"$log"  # a fresh run must not relay a previous run's tail
-exec > >(tee -a "$log") 2>&1
+
+# Every line that matters goes through note/die, which write to the log file and the
+# console in that order. An `exec > >(tee -a "$log")` was tried first and dropped exactly
+# the lines that explain a failure: the process substitution is still buffering when the
+# script exits, so the trap's own output — and the last `error:` line — never reach the
+# file the relay step reads.
+note() { printf 'stage-apk-payload: %s\n' "$*" | tee -a "$log" >&2; }
+die() { printf 'stage-apk-payload: error: %s\n' "$*" | tee -a "$log" >&2; exit 1; }
 on_error() {
 	rc=$?
-	printf '::error title=payload::stage-apk-payload failed (exit %s)\n' "$rc"
+	printf 'stage-apk-payload: error: failed at line %s: %s\n' "$1" "$BASH_COMMAND" | tee -a "$log" >&2
+	printf '::error title=payload::stage-apk-payload failed at line %s (exit %s)\n' "$1" "$rc"
 	tail -n 25 "$log" 2>/dev/null | while IFS= read -r line; do
 		printf '::error title=payload::%s\n' "${line:0:280}"
 	done
 	exit "$rc"
 }
-trap on_error ERR
-
-die() { printf 'stage-apk-payload: error: %s\n' "$*" >&2; exit 1; }
-note() { printf 'stage-apk-payload: %s\n' "$*" >&2; }
+trap 'on_error $LINENO' ERR
 
 note "workspace $work, assets $assets"
 note "shell: $BASH_VERSION; pwd: $(pwd)"

@@ -73,6 +73,22 @@ jobs:
           # stage-apk-payload.sh only writes the two archives and their manifest.
           cp docs/sample-settings.json kodra/android/app/src/main/assets/settings.json
 
+      - name: Relay the staging log when staging fails
+        if: failure()
+        run: |
+          # The staging script relays its own tail, but a failure that kills the script
+          # outright (or one that happens in the tee pipeline) can lose those lines. This
+          # step reads the log file the script writes, so the reason is always visible as an
+          # annotation even when the job log is not.
+          log="${RUNNER_TEMP}/kodra-stage-apk.log"
+          if [ ! -s "$log" ]; then
+            echo "::error title=payload-log::staging wrote no log at $log"
+            exit 0
+          fi
+          tail -n 40 "$log" | while IFS= read -r line; do
+            echo "::error title=payload-log::${line:0:280}"
+          done
+
       - name: Report staging failure on the pull request
         if: failure() && github.event_name == 'pull_request'
         env:

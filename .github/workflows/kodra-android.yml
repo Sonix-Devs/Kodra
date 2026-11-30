@@ -106,6 +106,14 @@ jobs:
           } > "$RUNNER_TEMP/comment.md"
           gh pr comment "${{ github.event.pull_request.number }}" --body-file "$RUNNER_TEMP/comment.md"
 
+      - name: Test the Kodra extensions
+        run: |
+          # The two payload extensions are tested against the real credential channel
+          # protocol and a stubbed `vscode` module: no device, no GitHub account, and the
+          # Device Flow is simulated the way the app completes it (the token appears after
+          # the code is entered).
+          node kodra/extensions/test/run-tests.cjs 2>&1 | tail -30
+
       - name: Unit-test the bundle installer
         working-directory: kodra/android
         run: |

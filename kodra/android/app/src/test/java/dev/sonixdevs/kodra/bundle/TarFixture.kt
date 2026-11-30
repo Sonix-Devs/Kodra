@@ -28,7 +28,14 @@ class TarFixture {
         entry(name, content.toByteArray(), '0', "", 0b110_100_100)
     }
 
-    private fun entry(name: String, data: ByteArray, type: Char, link: String, mode: Int, mtime: Long = 1_700_000_000) {
+    private fun entry(
+        name: String,
+        data: ByteArray,
+        type: Char,
+        link: String,
+        mode: Int,
+        mtime: Long = 1_700_000_000,
+    ): TarFixture {
         val header = ByteArray(512)
         putString(header, 0, 100, name)
         putOctal(header, 100, 8, mode.toLong())
@@ -54,6 +61,8 @@ class TarFixture {
             val pad = (512 - data.size % 512) % 512
             if (pad > 0) out.write(ByteArray(pad))
         }
+        // Builders chain, so each one has to hand the fixture back.
+        return this
     }
 
     fun tarBytes(): ByteArray {

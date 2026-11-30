@@ -142,12 +142,13 @@ jobs:
           for asset in bootstrap.tar.gz reh-web.tar.gz bundle-manifest.properties; do
             if ! grep -q "assets/$asset" <<<"$listing"; then
               echo "::error title=APK payload::assets/$asset is not in the APK"
-              echo "assets on disk:" >&2
-              ls -la kodra/android/app/src/main/assets >&2
-              echo "archive entries (assets only):" >&2
-              echo "$listing" | grep -E "assets/" | head -n 20 >&2
-              echo "apk candidates:" >&2
-              ls -la kodra/android/app/build/outputs/apk/debug/ >&2
+              # Annotations, not stderr: this environment cannot read the job log.
+              ls -la kodra/android/app/src/main/assets | while read -r l; do
+                echo "::notice title=payload-on-disk::${l:0:200}"; done
+              echo "$listing" | grep -E "assets/" | head -n 20 | while read -r l; do
+                echo "::notice title=payload-in-apk::${l:0:200}"; done
+              ls -la kodra/android/app/build/outputs/apk/debug/ | while read -r l; do
+                echo "::notice title=apk-candidates::${l:0:200}"; done
               exit 1
             fi
           done

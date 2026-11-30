@@ -160,6 +160,38 @@ class BundleInstallerTest {
     }
 
     @Test
+    fun `a reinstall replaces the server tree instead of mixing versions`() {
+        val dir = Files.createTempDirectory("kodra-install").toFile()
+        installer(fixture(), dir).installIfNeeded()
+        val stale = File(dir, "usr/lib/node_modules/kodra-reh/out/removed-in-this-version.js")
+        stale.parentFile.mkdirs()
+        stale.writeText("old")
+        installer(fixture(version = "b2"), dir).installIfNeeded()
+        assertFalse("files the new bundle does not carry must be gone", stale.exists())
+        assertTrue(File(dir, "usr/lib/node_modules/kodra-reh/out/server-main.js").exists())
+    }
+
+    @Test
+    fun `a failed extraction leaves no marker, so the next launch retries`() {
+        val dir = Files.createTempDirectory("kodra-install").toFile()
+        // A gzip stream of bytes that are not a tar: the digest and the length are honest, so
+        // verification passes and the extractor is the thing that fails. This is what a
+        // half-written download or a full disk looks like from the installer's side.
+        val garbage = java.io.ByteArrayOutputStream().also { out ->
+            java.util.zip.GZIPOutputStream(out).use { it.write(ByteArray(1024) { 0x41 }) }
+        }.toByteArray()
+        val files = fixture(reh = garbage)
+        try {
+            installer(files, dir).installIfNeeded()
+            fail("expected the extraction to fail")
+        } catch (e: Exception) {
+            // Any failure will do; what matters is the state it leaves behind.
+        }
+        assertFalse("no marker may survive a failed extraction", File(dir, "bootstrap/version").exists())
+        assertTrue("the next launch must try again", installer(files, dir).needsInstall())
+    }
+
+    @Test
     fun `manifest without an entry is rejected by name`() {
         val dir = Files.createTempDirectory("kodra-install").toFile()
         val files = fixture().toMutableMap()

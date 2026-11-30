@@ -87,6 +87,11 @@ class BundleInstaller(
             }
 
             onProgress("installing server", 85)
+            // The REH tree is entirely replaceable content — no user data lives in it — so a
+            // reinstall starts from an empty directory. Extracting over the previous version
+            // would leave files that the new bundle removed, and a stale `out/*.js` is a
+            // server that fails in ways nothing in the log explains.
+            layout.reh.deleteRecursively()
             layout.reh.mkdirs()
             reh.inputStream().use { input ->
                 val stats = TarGz.extract(input, layout.reh, log = log)

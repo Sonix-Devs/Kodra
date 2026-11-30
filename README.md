@@ -47,6 +47,7 @@ no server to start — installing it today would show a "server failed to start"
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | How the Activity, service, server, bootstrap and bridges fit together |
 | [`docs/EXTENSIONS.md`](docs/EXTENSIONS.md) | Which extensions are bundled, at which tag, under which license |
 | [`docs/BATTERY.md`](docs/BATTERY.md) | Battery-optimisation and phantom-process instructions for users |
+| [`docs/DISCORD.md`](docs/DISCORD.md) | Discord presence: what is built, and the two files the owner has to supply |
 | [`kodra/BOOTSTRAP.md`](kodra/BOOTSTRAP.md) | Bootstrap package set, bionic Node build and the `$PREFIX` layout |
 | [`kodra/TOOLCHAIN.md`](kodra/TOOLCHAIN.md) | NDK toolchain and native-addon rebuild matrix |
 | [`kodra/RELEASE.md`](kodra/RELEASE.md) | Release process, signing secrets and the device verification checklist |

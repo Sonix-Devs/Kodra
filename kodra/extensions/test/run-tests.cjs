@@ -114,7 +114,26 @@ const vscodeStub = {
 			return recorded.commands[name](...args);
 		}
 	},
+	workspace: {
+		name: 'kodra-test',
+		getConfiguration(section) {
+			const values = {
+				'kodra.discord.enabled': true,
+				'kodra.discord.idleTimeoutSeconds': 300,
+				'kodra.discord.hideFileNames': false,
+				'kodra.discord.showElapsedTime': true
+			};
+			return {
+				get: (key, fallback) => (key in values ? values[`${section}.${key}`] : fallback),
+				update: async () => undefined
+			};
+		},
+		onDidChangeTextDocument: () => ({ dispose() {} })
+	},
+	ConfigurationTarget: { Global: 1 },
 	window: {
+		activeTextEditor: undefined,
+		onDidChangeActiveTextEditor: () => ({ dispose() {} }),
 		async showInformationMessage(message, options, ...items) {
 			// Two call shapes are used upstream: (message, ...items) and (message, options, ...items).
 			if (typeof options === 'string') return undefined;
@@ -268,6 +287,87 @@ async function main() {
 		}
 	});
 
+	// --- Discord presence -----------------------------------------------------------------
+	const presence = loadExtension('kodra-discord-presence');
+	const presenceLog = [];
+	const presenceServer = http.createServer((req, res) => {
+		let body = '';
+		req.on('data', c => (body += c));
+		req.on('end', () => {
+			const line = body.trim();
+			const [op, secret] = [line.slice(0, line.indexOf(' ')), line.split(' ')[1]];
+			const json = line.slice(op.length + 1 + secret.length + 1).trim();
+			presenceLog.push({ op, json });
+			if (secret !== 'presence-secret') return res.end('error bad secret\n');
+			const status = { sdk: 'missing', connected: false, reason: 'discord_partner_sdk.aar is not in this build' };
+			if (op === 'set') res.end(`ok ${JSON.stringify(status)}\n`);
+			else if (op === 'clear') res.end(`ok ${JSON.stringify(status)}\n`);
+			else res.end(`ok ${JSON.stringify(status)}\n`);
+		});
+	});
+	await new Promise(resolve => presenceServer.listen(0, '127.0.0.1', resolve));
+	fs.writeFileSync(path.join(prefix, 'etc', 'kodra', 'presence-port'), `${presenceServer.address().port}\n`);
+	fs.writeFileSync(path.join(prefix, 'etc', 'kodra', 'presence-secret'), 'presence-secret\n');
+
+	await test('the activity names the file, the language image and the elapsed time', async () => {
+		const activity = presence.activityFor(
+			{ fileName: 'main.kt', languageId: 'kotlin', workspaceName: 'Kodra', editing: true, sessionStart: 1000 },
+			{ hideFileNames: false, showElapsedTime: true },
+			Date.now()
+		);
+		assert.strictEqual(activity.details, 'Editing main.kt');
+		assert.strictEqual(activity.state, 'In Kodra');
+		assert.strictEqual(activity.largeImageKey, 'kotlin');
+		assert.strictEqual(activity.startTimestamp, 1000);
+	});
+
+	await test('idle and hidden file names change the wording, not the shape', async () => {
+		const activity = presence.activityFor(
+			{ fileName: 'main.kt', languageId: 'kotlin', workspaceName: 'Kodra', editing: false, sessionStart: 1000 },
+			{ hideFileNames: true, showElapsedTime: false },
+			Date.now()
+		);
+		assert.strictEqual(activity.details, 'Kodra');
+		assert.strictEqual(activity.state, 'Idle');
+		assert.strictEqual(activity.startTimestamp, undefined);
+	});
+
+	await test('an unknown language falls back to the text image', async () => {
+		assert.strictEqual(presence.imageFor('brainfuck'), 'text');
+		assert.strictEqual(presence.imageFor('typescriptreact'), 'react');
+	});
+
+	await test('activating the extension publishes the first activity to the app', async () => {
+		const ctx = fakeContext();
+		ctx.subscriptions.length = 0;
+		presence.activate(ctx);
+		await new Promise(resolve => setTimeout(resolve, 300));
+		assert.ok(presenceLog.length > 0, 'nothing was sent to the presence channel');
+		const set = presenceLog.find(e => e.op === 'set');
+		assert.ok(set, 'no set operation');
+		const payload = JSON.parse(set.json);
+		assert.ok(payload.details, 'activity has no details');
+		assert.ok(payload.largeImageKey, 'activity has no image key');
+		ctx.subscriptions.forEach(s => s && s.dispose && s.dispose());
+	});
+
+	await test('a wrong secret is refused, and the extension says so once', async () => {
+		fs.writeFileSync(path.join(prefix, 'etc', 'kodra', 'presence-secret'), 'wrong\n');
+		recorded.dialogs.length = 0;
+		const ctx = fakeContext();
+		const before = presenceLog.length;
+		presence.activate(ctx);
+		await new Promise(resolve => setTimeout(resolve, 400));
+		assert.strictEqual(presenceLog.length, before + 1, 'the request was not even attempted');
+		assert.ok(
+			recorded.dialogs.some(d => d.message && d.message.includes('Discord presence is off')),
+			'the refusal was not reported to the user'
+		);
+		ctx.subscriptions.forEach(s => s && s.dispose && s.dispose());
+		fs.writeFileSync(path.join(prefix, 'etc', 'kodra', 'presence-secret'), 'presence-secret\n');
+	});
+
+	presenceServer.close();
 	server.close();
 	const failed = results.filter(r => !r.ok);
 	console.log(`\n${results.length - failed.length}/${results.length} passed`);

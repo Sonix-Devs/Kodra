@@ -28,6 +28,7 @@ class KodraService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var server: ServerProcess? = null
     private var credentials: CredentialChannel? = null
+    private var presence: PresenceChannel? = null
     private var bound: ServerProcess.Bound? = null
 
     private val binder = LocalBinder()
@@ -75,6 +76,10 @@ class KodraService : Service() {
                 // The token never reaches disk, so git asks this process for it: the
                 // channel is up before the workbench can run its first `git` command.
                 credentials = CredentialChannel(this@KodraService).also { it.start() }
+                // Presence needs no network of its own and no permission: it is a channel
+                // the workbench extension writes to. It starts even when the SDK is absent,
+                // so the extension can say why nothing appears on Discord.
+                presence = PresenceChannel(this@KodraService).also { it.start() }
                 GitCredential.install(this@KodraService, layout)
                 wakeLock?.acquire(10 * 60 * 60 * 1000L /*10h*/)
                 startForeground(NOTIF_ID, buildNotification("Kodra is running", b.port))
@@ -104,6 +109,8 @@ class KodraService : Service() {
     override fun onDestroy() {
         credentials?.stop()
         credentials = null
+        presence?.stop()
+        presence = null
         server?.stop()
         server = null
         bound = null

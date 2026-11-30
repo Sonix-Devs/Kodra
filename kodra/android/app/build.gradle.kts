@@ -13,6 +13,14 @@ val localProperties = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
 }
+// Discord presence: the application id the activity belongs to. Empty keeps the presence
+// channel working (it reports `applicationId=missing`) and sends nothing to Discord.
+val discordApplicationId: String = (
+    localProperties.getProperty("discord.applicationId")
+        ?: System.getenv("KODRA_DISCORD_APPLICATION_ID")
+        ?: ""
+    ).trim()
+
 val githubOAuthClientId: String =
     (localProperties.getProperty("github.oauth.clientId")
         ?: System.getenv("GITHUB_OAUTH_CLIENT_ID")
@@ -48,6 +56,9 @@ android {
         vectorDrawables { useSupportLibrary = true }
 
         buildConfigField("String", "GITHUB_OAUTH_CLIENT_ID", "\"$githubOAuthClientId\"")
+    // Owner-supplied: the Discord application the presence belongs to. Empty means the
+    // presence channel still starts, reports `applicationId=missing`, and nothing is sent.
+    buildConfigField("String", "DISCORD_APPLICATION_ID", "\"$discordApplicationId\"")
     }
 
     signingConfigs {
@@ -119,6 +130,13 @@ gradle.taskGraph.whenReady {
 }
 
 dependencies {
+    // The Discord Social SDK is not redistributable by this fork. Dropping the AAR into
+    // app/libs/ is the whole integration step: presence code reaches it by reflection, so
+    // the build works with and without the file.
+    val discordSdk = file("libs/discord_partner_sdk.aar")
+    if (discordSdk.exists()) {
+        implementation(files(discordSdk))
+    }
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.appcompat:appcompat:1.6.1")
     implementation("androidx.activity:activity-ktx:1.8.2")

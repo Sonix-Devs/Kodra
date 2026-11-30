@@ -133,6 +133,7 @@ so the digest in `bundle-manifest.properties` covers them.
 | Extension | What it does | Why it is an extension |
 | --- | --- | --- |
 | `kodra-github-auth` | Registers the `github` authentication provider and the commands `kodra.github.signIn` / `kodra.github.signOut`. Sign-in runs the app's OAuth Device Flow; the token stays in the Android Keystore and is fetched over the app's loopback credential channel. | The Accounts menu and every GitHub-aware extension look up the provider id `github`. The upstream `github-authentication` extension registers the same id, so it is deleted from the payload; two providers with one id would make the winner depend on scan order. |
+| `kodra-discord-presence` | Publishes editor activity to Discord through the app's presence channel; see [`DISCORD.md`](DISCORD.md). | The desktop transport is a local Discord IPC socket that Android does not have; only the transport is replaced, the activity logic stays in the extension. |
 | `kodra-welcome` | The first-run modal: **Continue with GitHub** or **Continue Without Signing In**, remembered in global state. | The upstream welcome page tours desktop features; a dialog with two real options is what a phone needs. No Google, Apple or Microsoft entries: they need OAuth clients this fork does not have, and a dead button is worse than no button. |
 
 The credential channel is `$PREFIX/etc/kodra/credential-port` + `credential-secret`

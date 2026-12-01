@@ -102,6 +102,14 @@
         ]
       },
       "why": "Lints and formats through the biome binary from the bootstrap; --ignore-scripts skips a native tree-sitter binding the wasm path never loads."
+    },
+    {
+      "id": "detachhead.basedpyright",
+      "repo": "DetachHead/basedpyright",
+      "tag": "v1.40.2",
+      "asset": "vscode-pyright.vsix",
+      "license": "MIT",
+      "why": "Python type checking and IntelliSense by running pyright's Node-based language server on the bundled bionic node \u2014 the Pylance replacement, with no Python interpreter needed for analysis."
     }
   ]
 }

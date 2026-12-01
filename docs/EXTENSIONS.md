@@ -107,6 +107,7 @@ was installed in `extensions-manifest.properties`. The payload digest covers the
 | `ritwickdey.LiveServer` | `5.7.10` | MIT | pinned, fetched in CI |
 | `golang.go` | `v0.58.0` | MIT | pinned, fetched in CI |
 | `llvm-vs-code-extensions.vscode-clangd` | `0.6.0` | MIT | pinned, fetched in CI |
+| `detachhead.basedpyright` | `v1.40.2` | MIT | pinned, fetched in CI — analysis runs on the bundled node, so Pylance is not needed |
 | `usernamehw.errorlens` | `v3.29.0` | MIT | pinned, **built from source** (`npm ci` + webpack), entry `dist/extension.js` checked |
 | `biomejs.biome` | `v3.8.1` | MIT OR Apache-2.0 | pinned, **built from source** (pnpm, `--ignore-scripts`), `out/main.js` + wasm checked |
 
@@ -124,7 +125,7 @@ Not shipped, with the reason:
 
 | extension | reason |
 | --- | --- |
-| `ms-python.python` + `ms-python.debugpy` + `ms-python.vscode-python-envs` | The extension itself builds in 1.4 min (`npx gulp prePublishBundle`) but there is **no Python interpreter in the bootstrap**: `kodra/bootstrap/packages` builds zlib, bash, git, node and node-pty only. Shipping the extension without an interpreter would show a "select interpreter" prompt that cannot be answered. Needs a `python` package in the bootstrap first. Pylance is out either way; basedpyright is the intended replacement. |
+| `ms-python.python` + `ms-python.debugpy` + `ms-python.vscode-python-envs` | **Blocked on a bionic CPython.** Analysis is covered by basedpyright above, which needs no interpreter, but running and debugging code needs one. The extension itself builds in 1.4 min (`npx gulp prePublishBundle`), so only the interpreter is missing: there is **no Python interpreter in the bootstrap**: `kodra/bootstrap/packages` builds zlib, bash, git, node and node-pty only. Shipping the extension without an interpreter would show a "select interpreter" prompt that cannot be answered. Needs a `python` package in the bootstrap first. Pylance is out either way; basedpyright is the intended replacement. |
 | `ms-azuretools.vscode-docker` | The repository is a workspace of extensions with no release asset and `"license": "SEE LICENSE IN LICENSE.md"`; it also talks to a Docker daemon, which a phone does not run. Deferred until there is a `DOCKER_HOST` story. |
 | `hediet.vscode-drawio` | **GPL-3.0** — a licence review has to happen before a GPL extension ships inside an APK, and its build is a `yarn` pipeline with webviews and 13 runtime dependencies. Not started. |
 | anycode | No upstream repository was identified for this name; it stays unshipped until the owner names the source. |

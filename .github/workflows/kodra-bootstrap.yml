@@ -561,29 +561,13 @@ jobs:
           sudo cp kodra/bootstrap/smoke-server.sh "$host_prefix/opt/smoke/"
           sudo chmod -R a+rX "$host_prefix/opt/smoke"
 
-          # android-runtime.sh install bind-mounts the rootfs's files/ into the chroot, but a
-          # mount that did not happen leaves an empty directory and every device path looks
-          # missing. The only reliable question is asked *from inside* the chroot, because
-          # that is where the smoke script runs: a host path existing proves nothing — the
-          # run that reported "the chroot sees the prefix through the bind mount" went on to
-          # fail with "no bionic node", so the host check was answering the wrong question.
-          if sudo chroot "$chroot_root" test -x "$prefix/bin/node"; then
-            ci_notice "smoke-server" "the chroot can execute the prefix's node"
-          else
-            ci_notice "smoke-server" "the chroot cannot execute $prefix/bin/node; copying the prefix in"
-            sudo mkdir -p "$chroot_root$prefix"
-            sudo cp -a "$host_prefix/." "$chroot_root$prefix/" || {
-              ci_error "smoke-server" "could not place the prefix inside the chroot"
-              exit 1
-            }
-          fi
-          if ! sudo chroot "$chroot_root" test -x "$prefix/bin/node"; then
-            ci_error "smoke-server" "the prefix's node is still not executable inside the chroot"
-            ci_notice "smoke-server" "chroot $prefix: $(sudo ls -la "$chroot_root$prefix" 2>&1 | tr '\n' ' ' | cut -c1-300)"
-            ci_notice "smoke-server" "chroot $prefix/bin: $(sudo ls -la "$chroot_root$prefix/bin" 2>&1 | tr '\n' ' ' | cut -c1-300)"
-            ci_notice "smoke-server" "mounts on files/: $(mount | grep -F "dev.sonixdevs.kodra/files" | tr '\n' ' ' | cut -c1-200)"
-            exit 1
-          fi
+          # No host-side pre-flight any more. Two attempts died in one: `chroot ... test -x`
+          # reported the prefix's node as missing while the smoke script's own bash (run the
+          # same way) worked, and the fallback copy then failed because $chroot_root$prefix
+          # *is* the mount's target — copying the prefix into the bind mount that already
+          # provides it is a copy of a directory into itself. android-runtime.sh's run() now
+          # re-establishes the mount, and smoke-server.sh reports what it cannot find from
+          # inside the chroot, which is the only place the answer is meaningful.
           ./kodra/bootstrap/android-runtime.sh run "$prefix/bin/bash" \
             "$prefix/opt/smoke/smoke-server.sh" "$prefix" "$prefix/opt/smoke/reh" "$prefix/tmp/smoke"
 

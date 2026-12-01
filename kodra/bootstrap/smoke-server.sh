@@ -23,8 +23,16 @@ main="$reh/out/server-main.js"
 token_file="$work/token"
 server_log="$work/server.log"
 mkdir -p "$work/home" "$work/user-data" "$work/extensions"
-[ -x "$node" ] || { ci_error "smoke-server" "no bionic node at $node" || echo "no node"; exit 1; }
-[ -f "$main" ] || { ci_error "smoke-server" "no server entry point at $main" || echo "no server"; exit 1; }
+# Diagnostics before the first assertion: a failure here has to say whether the file is
+# absent, not executable, or the whole prefix is invisible — three different bugs.
+if [ ! -x "$node" ]; then
+	ci_error "smoke-server" "no bionic node at $node"
+	ci_notice "smoke-server" "prefix listing: $(ls -la "$prefix" 2>&1 | tr '\n' ' ' | cut -c1-300)"
+	ci_notice "smoke-server" "prefix/bin: $(ls -la "$prefix/bin" 2>&1 | tr '\n' ' ' | cut -c1-300)"
+	ci_notice "smoke-server" "whoami=$(id -u 2>/dev/null || echo '?') uname=$(uname -m 2>/dev/null || echo '?')"
+	exit 1
+fi
+[ -f "$main" ] || { ci_error "smoke-server" "no server entry point at $main"; exit 1; }
 
 printf '%s' "${KODRA_TOKEN:-$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')}" >"$token_file"
 chmod 600 "$token_file"

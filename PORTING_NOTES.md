@@ -468,3 +468,25 @@ measures the payload rather than the mount.
 `continue-on-error: true` also meant the *step conclusion* read `success` while the step had
 failed: only the annotations showed it. That is why every claim in this repository's status
 tables names an annotation or a run id rather than "the job is green".
+
+## 2026-11-27 — the pre-flight was the bug: `chroot … test` and a self-copy
+
+The third attempt at the Android-userland smoke failed in a way that looked like progress:
+
+```
+the chroot cannot execute /data/data/dev.sonixdevs.kodra/files/usr/bin/node; copying the prefix in
+could not place the prefix inside the chroot
+```
+
+Both lines are wrong. `sudo chroot <root> test -x <path>` is not a reliable probe: if the
+chroot's `test` is missing or behaves differently the check fails while the binary is fine —
+and the same chroot ran `$PREFIX/bin/bash` successfully in the probe job. The fallback copy
+then failed for a structural reason: `$chroot_root$prefix` **is** the mount target of the
+rootfs prefix, so `cp -a "$host_prefix/." "$chroot_root$prefix/"` copies a directory into
+itself.
+
+What remains is the honest arrangement:
+* `android-runtime.sh run()` re-establishes the bind mount and reports which case it is in.
+* `smoke-server.sh` is the only judge, because it runs inside the chroot.
+* Its first check now prints the prefix listing, `prefix/bin`, the uid and the machine, so a
+  failure distinguishes "file absent" from "not executable" from "prefix invisible".

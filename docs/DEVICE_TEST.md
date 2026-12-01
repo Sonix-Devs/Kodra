@@ -253,6 +253,24 @@ AAR in `app/libs/` and `discord.applicationId` set, the same command reports
 
 ---
 
+## 17. Failure reporting
+
+**Do:** install a build, then break it on purpose: `adb shell am force-stop
+dev.sonixdevs.kodra`, delete `Android/data/dev.sonixdevs.kodra/files/usr/bin/node` through
+`run-as` (debug build only), and launch again.
+
+**Expect:** the workbench never appears, and instead a dark screen with a headline, the stack
+trace as selectable text, **Copy log** and **Continue**. On the *next* launch, the previous
+crash (written before the process died) appears the same way.
+
+**Proves:** the failure path a tablet without adb depends on — the app explains itself on
+screen and the reason can be copied out.
+
+**If it fails, send:** a screenshot of what appeared, and
+`Android/data/dev.sonixdevs.kodra/files/crash.log`.
+
+---
+
 ## What a good report looks like
 
 For each failing step: the step number, what you expected, what happened, the logcat

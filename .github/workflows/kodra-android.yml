@@ -277,6 +277,7 @@ jobs:
           echo "avds: $(avdmanager list avd | grep -c 'Name:')"
 
       - name: Boot the emulator
+        timeout-minutes: 10
         run: |
           set -u
           echo "sdk root: ${ANDROID_SDK_ROOT:-unset}"
@@ -300,14 +301,20 @@ jobs:
           echo "booted: $(adb shell getprop ro.build.version.release | tr -d '\r') / $(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
 
       - name: Install, launch and watch the app
+        # Every adb call is bounded: a hung `adb install` of a 162 MB APK is indistinguishable
+        # from a slow emulator until the job hits its 45-minute limit and is cancelled, which
+        # says nothing. Nine minutes is generous for install plus first-run unpack.
+        timeout-minutes: 12
         run: |
           set -x
           set +e
           apk=$(find apk -name '*.apk' | head -n1)
           echo "apk: $apk ($(stat -c %s "$apk") bytes)"
           adb logcat -c
-          adb install -r "$apk"
-          adb shell am start -W -n dev.sonixdevs.kodra/.MainActivity
+          timeout 300 adb install -r "$apk" || { echo "::error title=install::adb install failed or timed out"; }
+          timeout 120 adb shell am start -W -n dev.sonixdevs.kodra/.MainActivity || {
+            echo "::error title=launch::MainActivity could not be started"
+          }
           # The first run unpacks ~260 MB before it can even fail to exec node. Watch for the
           # outcomes that matter and stop as soon as one of them happens.
           for i in $(seq 1 60); do
@@ -318,8 +325,8 @@ jobs:
             fi
             sleep 5
           done
-          adb logcat -d > logcat.txt 2>/dev/null
-          adb exec-out screencap -p > screenshot.png 2>/dev/null
+          timeout 60 adb logcat -d > logcat.txt 2>/dev/null
+          timeout 60 adb exec-out screencap -p > screenshot.png 2>/dev/null
           exit 0
 
       - name: Fail on a crash, report what happened

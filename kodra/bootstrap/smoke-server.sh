@@ -23,21 +23,27 @@ main="$reh/out/server-main.js"
 token_file="$work/token"
 server_log="$work/server.log"
 mkdir -p "$work/home" "$work/user-data" "$work/extensions"
-# The node binary has to be executable, and that is the one property a bind mount can take
-# away: a file whose mode lost its execute bits is present, listed, and still unusable. A run
-# spent on "no bionic node" with the file in `ls` output was that. If the file is there, make
-# it executable and say so; if it is not, the listing below says which of the three cases it
-# is — absent, a dangling symlink, or a prefix the chroot cannot see at all.
-if [ ! -x "$node" ] && [ -f "$node" ]; then
-	ci_notice "smoke-server" "node exists but is not executable ($(ls -l "$node" 2>&1)); adding the execute bit"
-	chmod +x "$node" 2>/dev/null || true
-fi
-if [ ! -x "$node" ]; then
-	ci_error "smoke-server" "no executable bionic node at $node"
-	ci_notice "smoke-server" "stat: $(stat -c '%A %U %G %s %N' "$node" 2>&1 | cut -c1-200)"
-	ci_notice "smoke-server" "readlink: $(readlink -f "$node" 2>&1 | cut -c1-200)"
-	ci_notice "smoke-server" "prefix listing: $(ls -la "$prefix" 2>&1 | tr '\n' ' ' | cut -c1-500)"
-	ci_notice "smoke-server" "prefix/bin: $(ls -la "$prefix/bin" 2>&1 | tr '\n' ' ' | cut -c1-900)"
+# Ask node whether it runs; do not ask the filesystem whether it looks runnable. A chroot
+# listing showed `-rwxr-xr-x` and 56 MB for this exact path while `test -x` said no — mode
+# bits, the bind mount and root's access rules disagree in ways that cannot be settled by
+# inspection. An execution is the question the app actually asks, and it fails with an errno
+# or a linker message that names the real cause.
+node_version=""
+if [ -f "$node" ]; then
+	if node_version="$("$node" --version 2>&1)"; then
+		ci_notice "smoke-server" "node runs: $(printf '%s' "$node_version" | head -n1)"
+	else
+		rc=$?
+		ci_error "smoke-server" "the prefix's node could not run (rc=$rc): $(printf '%s' "$node_version" | tr '\n' ' ' | cut -c1-300)"
+		ci_notice "smoke-server" "stat: $(stat -c '%A %U %G %s' "$node" 2>&1 | cut -c1-120)"
+		ci_notice "smoke-server" "prefix/bin: $(ls -A "$prefix/bin" 2>&1 | tr '\n' ' ' | cut -c1-400)"
+		ci_notice "smoke-server" "whoami=$(id -u 2>/dev/null || echo '?') uname=$(uname -m 2>/dev/null || echo '?') libs=$(ls "$prefix/lib" 2>&1 | tr '\n' ' ' | cut -c1-200)"
+		exit 1
+	fi
+else
+	ci_error "smoke-server" "no bionic node at $node"
+	ci_notice "smoke-server" "prefix listing: $(ls -la "$prefix" 2>&1 | tr '\n' ' ' | cut -c1-400)"
+	ci_notice "smoke-server" "prefix/bin: $(ls -A "$prefix/bin" 2>&1 | tr '\n' ' ' | cut -c1-400)"
 	ci_notice "smoke-server" "whoami=$(id -u 2>/dev/null || echo '?') uname=$(uname -m 2>/dev/null || echo '?')"
 	exit 1
 fi

@@ -190,3 +190,118 @@ jobs:
           path: kodra/android/app/build/reports/lint-results-debug.html
           if-no-files-found: warn
           retention-days: 14
+
+  # The payload is arm64 and an emulator is x86_64, so this job deliberately does NOT test
+  # that node runs. It tests what a first device launch crashed on: the activity's own setup
+  # (WebView origin rules, service start, cleartext policy) and the failure paths around the
+  # payload — a payload that cannot execute must produce the readable error screen, not a
+  # dead app. Native execution stays a device test (docs/DEVICE_TEST.md).
+  launch-test:
+    name: Launch the APK in an emulator
+    needs: lint-and-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            kodra/android
+            build/kodra
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Download the debug APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kodra-debug-apk
+          path: apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install, launch and watch the app
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          # Software rendering: the runner has no GPU, and a Vulkan attempt aborts the boot.
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            set -x
+            apk=$(find apk -name '*.apk' | head -n1)
+            adb install -r "$apk"
+            adb shell am start -W -n dev.sonixdevs.kodra/.MainActivity
+            # The first run unpacks ~260 MB before it can even fail to exec node. Watch for
+            # the three outcomes that matter and stop as soon as one of them happens.
+            for i in $(seq 1 60); do
+              adb logcat -d > logcat.txt || true
+              if grep -q 'FATAL EXCEPTION' logcat.txt; then
+                echo "the app crashed during launch"
+                break
+              fi
+              if grep -qE 'server start failed|could not execute' logcat.txt; then
+                echo "the app reached its error path, which is the expected result here"
+                break
+              fi
+              if ! adb shell pidof dev.sonixdevs.kodra > /dev/null; then
+                echo "the process is gone without a report"
+                break
+              fi
+              sleep 5
+            done
+            adb logcat -d > logcat.txt || true
+            adb exec-out screencap -p > screenshot.png || true
+            adb shell pidof dev.sonixdevs.kodra || echo "::warning title=emulator::the app process is not running"
+
+      - name: Fail on a crash, upload the evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          echo "### Emulator launch" >> "$GITHUB_STEP_SUMMARY"
+          if [ ! -s logcat.txt ]; then
+            echo "::error title=emulator::no logcat was captured — the emulator script did not run"
+            exit 1
+          fi
+          crashes=$(grep -c 'FATAL EXCEPTION' logcat.txt || true)
+          echo "- fatal exceptions: $crashes" >> "$GITHUB_STEP_SUMMARY"
+          # Every line of the crash goes into the annotation: the job log is served from
+          # blob storage that the development environment cannot read.
+          if [ "$crashes" -gt 0 ]; then
+            grep -A 25 'FATAL EXCEPTION' logcat.txt | head -60 | while IFS= read -r line; do
+              escaped="${line//'%'/'%25'}"; escaped="${escaped//$'\r'/'%0D'}"
+              echo "::error title=FATAL EXCEPTION::${escaped:0:280}"
+            done
+            exit 1
+          fi
+          # The origin rule that killed the first device launch is an exception, not a log
+          # line: assert it is absent rather than assuming the crash grep covers it.
+          if grep -qE 'allowedOriginRules .* is invalid|IllegalArgumentException' logcat.txt; then
+            grep -E 'allowedOriginRules|IllegalArgumentException' logcat.txt | head -10 | while IFS= read -r line; do
+              echo "::error title=Launch setup::${line:0:280}"
+            done
+            exit 1
+          fi
+          grep -E 'Kodra(Service|Main|Bootstrap|Crash)' logcat.txt | tail -40 >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload logcat and screenshot
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: kodra-emulator-launch
+          path: |
+            logcat.txt
+            screenshot.png
+          if-no-files-found: warn
+          retention-days: 14

@@ -311,10 +311,22 @@ jobs:
           apk=$(find apk -name '*.apk' | head -n1)
           echo "apk: $apk ($(stat -c %s "$apk") bytes)"
           adb logcat -c
-          timeout 300 adb install -r "$apk" || { echo "::error title=install::adb install failed or timed out"; }
-          timeout 120 adb shell am start -W -n dev.sonixdevs.kodra/.MainActivity || {
-            echo "::error title=launch::MainActivity could not be started"
-          }
+          # The command's own words are the annotation: "could not be started" alone was the
+          # summary of a 162 MB install that failed for a reason only adb knows.
+          install_out="$(timeout 300 adb install -r "$apk" 2>&1)"
+          echo "$install_out"
+          case "$install_out" in
+            *Success*) ;;
+            *) echo "::error title=install::$(printf '%s' "$install_out" | tr '\n' ' ' | cut -c1-250)" ;;
+          esac
+          echo "packages: $(adb shell pm list packages 2>/dev/null | grep -c kodra)"
+          echo "storage: $(adb shell df -h /data 2>/dev/null | tail -n1)"
+          start_out="$(timeout 120 adb shell am start -W -n dev.sonixdevs.kodra/.MainActivity 2>&1)"
+          echo "$start_out"
+          case "$start_out" in
+            *"Status: ok"*) ;;
+            *) echo "::error title=launch::$(printf '%s' "$start_out" | tr '\n' ' ' | cut -c1-250)" ;;
+          esac
           # The first run unpacks ~260 MB before it can even fail to exec node. Watch for the
           # outcomes that matter and stop as soon as one of them happens.
           for i in $(seq 1 60); do
@@ -348,11 +360,15 @@ jobs:
             exit 1
           fi
           # The origin rule that killed the first device launch is an exception, not a log
-          # line: assert it is absent rather than assuming the crash grep covers it.
-          if grep -qE 'allowedOriginRules .* is invalid|IllegalArgumentException' logcat.txt; then
-            grep -E 'allowedOriginRules|IllegalArgumentException' logcat.txt | head -10 | while IFS= read -r line; do
-              echo "::error title=Launch setup::${line:0:280}"
-            done
+          # line: assert it is absent rather than assuming the crash grep covers it. Only
+          # exceptions that live in our own process count — the emulator's system apps throw
+          # IllegalArgumentExceptions of their own on every boot.
+          if grep -E 'IllegalArgumentException|allowedOriginRules' logcat.txt | grep -qE 'dev\.sonixdevs\.kodra|allowedOriginRules|addWebMessageListener'; then
+            grep -E 'IllegalArgumentException|allowedOriginRules|addWebMessageListener' logcat.txt \
+              | grep -E 'dev\.sonixdevs\.kodra|allowedOriginRules|addWebMessageListener' | head -10 \
+              | while IFS= read -r line; do
+                  echo "::error title=Launch setup::${line:0:280}"
+                done
             exit 1
           fi
           if ! grep -qE 'server start failed|could not execute|Start failed|Kodra is running' logcat.txt; then

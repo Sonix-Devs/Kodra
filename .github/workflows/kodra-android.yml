@@ -232,26 +232,37 @@ jobs:
       # The emulator is driven directly rather than through a wrapper action: a wrapper's
       # internal failure arrives as "exit code 1" with the reason in a log this environment
       # cannot read. Every step below reports its own reason as an annotation.
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4.0.4
+
       - name: Create an AVD
         run: |
-          set -euo pipefail
-          yes | sdkmanager --install "system-images;android-33;google_apis;x86_64" "emulator" "platform-tools" > avd.log 2>&1 || {
-            tail -30 avd.log
-            echo "::error title=emulator::the SDK packages could not be installed (see avd.log)"
+          set -o pipefail
+          # Every failure here is annotated line by line: the job log lives in storage this
+          # environment cannot read, so a bare "exit code 1" is unactionable.
+          annotate() {
+            while IFS= read -r line; do
+              escaped="${line//'%'/'%25'}"; escaped="${escaped//$'\r'/'%0D'}"
+              echo "::error title=$1::${escaped:0:280}"
+            done < avd.log
             exit 1
           }
-          echo no | avdmanager create avd -n kodra -k "system-images;android-33;google_apis;x86_64" --force >> avd.log 2>&1 || {
-            tail -30 avd.log
-            echo "::error title=emulator::the AVD could not be created"
-            exit 1
-          }
-          echo created
+          echo "sdkmanager: $(command -v sdkmanager || echo missing)"
+          yes | sdkmanager --licenses > avd.log 2>&1 || true
+          yes | sdkmanager --install "system-images;android-33;google_apis;x86_64" "emulator" "platform-tools" >> avd.log 2>&1 \
+            || annotate "sdk packages"
+          echo no | avdmanager create avd -n kodra -k "system-images;android-33;google_apis;x86_64" --force >> avd.log 2>&1 \
+            || annotate "avd create"
+          echo "created: $(avdmanager list avd | grep -c Name=)"
 
       - name: Boot the emulator
         run: |
-          set -euo pipefail
-          "$ANDROID_SDK_ROOT/emulator/emulator" -avd kodra -no-window -gpu swiftshader_indirect \
-            -no-snapshot -noaudio -no-boot-anim > emulator.log 2>&1 &
+          set -u
+          echo "sdk root: ${ANDROID_SDK_ROOT:-unset}"
+          emulator="$(command -v emulator || echo "${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}/emulator/emulator")"
+          [ -x "$emulator" ] || { echo "::error title=emulator::no emulator binary at $emulator"; exit 1; }
+          "$emulator" -avd kodra -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim \
+            > emulator.log 2>&1 &
           adb wait-for-device
           booted=""
           for i in $(seq 1 90); do
@@ -259,7 +270,9 @@ jobs:
             sleep 3
           done
           if [ -z "$booted" ]; then
-            tail -40 emulator.log | while IFS= read -r line; do echo "::error title=emulator-boot::${line:0:280}"; done
+            tail -n 30 emulator.log | while IFS= read -r line; do
+              echo "::error title=emulator-boot::${line:0:280}"
+            done
             exit 1
           fi
           adb shell input keyevent 82 || true

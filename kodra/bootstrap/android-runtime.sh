@@ -281,6 +281,21 @@ install() {
 
 run() {
 	mkdir -p "$ROOTFS$KODRA_PREFIX" "$ROOTFS$KODRA_HOME" "$ROOTFS$KODRA_PREFIX/tmp"
+
+	# The prefix reaches the chroot through a bind mount made by install(). A mount that is
+	# not there — a job that never ran install, a mount that failed, a re-created root — is
+	# invisible from the outside: every device path inside the chroot is an empty directory,
+	# and the failure reads like a missing binary. Re-establish it here, because every caller
+	# needs the same guarantee, and say which of the two happened.
+	if ! sudo test -e "$ROOT$KODRA_PREFIX/bin/node" 2>/dev/null; then
+		sudo mkdir -p "$ROOT$FILES_DIR"
+		if sudo mount --bind "$ROOTFS$FILES_DIR" "$ROOT$FILES_DIR" 2>/dev/null; then
+			ci_notice "android-runtime" "re-bound $FILES_DIR into the chroot"
+		else
+			ci_notice "android-runtime" "could not bind $FILES_DIR (already mounted or not permitted)"
+		fi
+	fi
+
 	# Environment mirrors the app: the service sets HOME/PREFIX/TMPDIR/LD_LIBRARY_PATH
 	# before spawning the server (see ServerProcess.kt).
 	sudo env -i \

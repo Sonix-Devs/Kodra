@@ -563,21 +563,25 @@ jobs:
 
           # android-runtime.sh install bind-mounts the rootfs's files/ into the chroot, but a
           # mount that did not happen leaves an empty directory and every device path looks
-          # missing — which is exactly how the first two attempts failed: the host prefix had
-          # bin/node and the chroot's /data/data/... did not. When the chroot cannot see the
-          # prefix, it is copied in, so the check below tests the payload and not the mount.
-          if [ -f "$chroot_root$prefix/bin/node" ]; then
-            ci_notice "smoke-server" "the chroot sees the prefix through the bind mount"
+          # missing. The only reliable question is asked *from inside* the chroot, because
+          # that is where the smoke script runs: a host path existing proves nothing — the
+          # run that reported "the chroot sees the prefix through the bind mount" went on to
+          # fail with "no bionic node", so the host check was answering the wrong question.
+          if sudo chroot "$chroot_root" test -x "$prefix/bin/node"; then
+            ci_notice "smoke-server" "the chroot can execute the prefix's node"
           else
-            ci_notice "smoke-server" "the chroot has no prefix at $prefix; copying it in"
+            ci_notice "smoke-server" "the chroot cannot execute $prefix/bin/node; copying the prefix in"
             sudo mkdir -p "$chroot_root$prefix"
             sudo cp -a "$host_prefix/." "$chroot_root$prefix/" || {
               ci_error "smoke-server" "could not place the prefix inside the chroot"
               exit 1
             }
           fi
-          if [ ! -x "$chroot_root$prefix/bin/node" ]; then
-            ci_error "smoke-server" "the prefix is still not visible inside the chroot"
+          if ! sudo chroot "$chroot_root" test -x "$prefix/bin/node"; then
+            ci_error "smoke-server" "the prefix's node is still not executable inside the chroot"
+            ci_notice "smoke-server" "chroot $prefix: $(sudo ls -la "$chroot_root$prefix" 2>&1 | tr '\n' ' ' | cut -c1-300)"
+            ci_notice "smoke-server" "chroot $prefix/bin: $(sudo ls -la "$chroot_root$prefix/bin" 2>&1 | tr '\n' ' ' | cut -c1-300)"
+            ci_notice "smoke-server" "mounts on files/: $(mount | grep -F "dev.sonixdevs.kodra/files" | tr '\n' ' ' | cut -c1-200)"
             exit 1
           fi
           ./kodra/bootstrap/android-runtime.sh run "$prefix/bin/bash" \

@@ -568,6 +568,22 @@ jobs:
           # provides it is a copy of a directory into itself. android-runtime.sh's run() now
           # re-establishes the mount, and smoke-server.sh reports what it cannot find from
           # inside the chroot, which is the only place the answer is meaningful.
+          # What the chroot itself sees, asked the same way the smoke asks it. The host view
+          # above is necessary and not sufficient — a run once reported the prefix through the
+          # host while the smoke could not execute node inside, and the annotation that would
+          # have said why was cut off. This line is small enough to survive truncation.
+          mkdir -p build-out/smoke
+          {
+            echo "set -u"
+            echo "ls -ld \"$prefix\" \"$prefix/bin\""
+            echo "ls -l \"$prefix/bin/node\""
+            echo "test -x \"$prefix/bin/node\" && echo NODE-EXEC || echo NODE-NOEXEC"
+            echo "ls -A \"$prefix/bin\" | tr '\\n' ' '"
+            echo "mount | grep -F dev.sonixdevs.kodra/files || echo no-mount"
+          } >build-out/smoke/probe.sh
+          sudo cp build-out/smoke/probe.sh "$host_prefix/opt/smoke/probe.sh"
+          ci_notice "smoke-server" "chroot view: $(./kodra/bootstrap/android-runtime.sh run "$prefix/bin/bash" "$prefix/opt/smoke/probe.sh" 2>&1 | tr '\n' ' ' | cut -c1-600)"
+
           ./kodra/bootstrap/android-runtime.sh run "$prefix/bin/bash" \
             "$prefix/opt/smoke/smoke-server.sh" "$prefix" "$prefix/opt/smoke/reh" "$prefix/tmp/smoke"
 

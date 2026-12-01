@@ -238,22 +238,36 @@ jobs:
       - name: Create an AVD
         run: |
           set -o pipefail
-          # Every failure here is annotated line by line: the job log lives in storage this
-          # environment cannot read, so a bare "exit code 1" is unactionable.
+          # sdkmanager writes progress with carriage returns, so the useful line is not the
+          # last one; CRs are folded to newlines and the progress bars dropped before anything
+          # is annotated. The job log itself lives in storage this environment cannot read.
           annotate() {
-            while IFS= read -r line; do
-              escaped="${line//'%'/'%25'}"; escaped="${escaped//$'\r'/'%0D'}"
+            tr '\r' '\n' < avd.log | grep -vE '^\[=*|^Loading|^Fetch|^Prepare|^Computing|^ *\||^$' | tail -n 20 | while IFS= read -r line; do
+              escaped="${line//'%'/'%25'}"
               echo "::error title=$1::${escaped:0:280}"
-            done < avd.log
+            done
             exit 1
           }
           echo "sdkmanager: $(command -v sdkmanager || echo missing)"
           yes | sdkmanager --licenses > avd.log 2>&1 || true
-          yes | sdkmanager --install "system-images;android-33;google_apis;x86_64" "emulator" "platform-tools" >> avd.log 2>&1 \
-            || annotate "sdk packages"
-          echo no | avdmanager create avd -n kodra -k "system-images;android-33;google_apis;x86_64" --force >> avd.log 2>&1 \
-            || annotate "avd create"
-          echo "created: $(avdmanager list avd | grep -c Name=)"
+          # The repository does not publish every image for every host, and which one exists
+          # is not knowable from here; the first image that installs is the one used.
+          chosen=""
+          for img in \
+            "system-images;android-33;google_apis;x86_64" \
+            "system-images;android-34;google_apis;x86_64" \
+            "system-images;android-30;google_apis;x86_64" \
+            "system-images;android-33;default;x86_64"; do
+            echo "trying $img"
+            if yes | sdkmanager --install "$img" "emulator" "platform-tools" >> avd.log 2>&1; then
+              chosen="$img"
+              break
+            fi
+          done
+          [ -n "$chosen" ] || annotate "sdk packages"
+          echo "image: $chosen"
+          echo no | avdmanager create avd -n kodra -k "$chosen" --force >> avd.log 2>&1 || annotate "avd create"
+          echo "avds: $(avdmanager list avd | grep -c 'Name:')"
 
       - name: Boot the emulator
         run: |

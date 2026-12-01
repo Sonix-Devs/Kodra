@@ -1,7 +1,8 @@
 # Kodra device checklist
 
 Everything in this file needs a physical Android device. The CI evidence (bootstrap run
-`46311015291`, APK run `46408456906`) proves the payload
+`46311015291`, APK run `46669619015`, whose emulator job installs and launches the APK)
+proves the payload
 runs under Android's bionic userland on a runner; it does not prove SELinux, the app
 sandbox, an OEM kernel, 16 KB pages, or a WebView that is not the runner's.
 

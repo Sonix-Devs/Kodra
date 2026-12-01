@@ -321,12 +321,15 @@ jobs:
           esac
           echo "packages: $(adb shell pm list packages 2>/dev/null | grep -c kodra)"
           echo "storage: $(adb shell df -h /data 2>/dev/null | tail -n1)"
+          # `am start` exits non-zero when the activity cannot be started; its wording differs
+          # between releases ("Status: ok" is printed by some, not by others), so the exit code
+          # decides and the output is attached either way.
           start_out="$(timeout 120 adb shell am start -W -n dev.sonixdevs.kodra/.MainActivity 2>&1)"
+          start_rc=$?
           echo "$start_out"
-          case "$start_out" in
-            *"Status: ok"*) ;;
-            *) echo "::error title=launch::$(printf '%s' "$start_out" | tr '\n' ' ' | cut -c1-250)" ;;
-          esac
+          if [ "$start_rc" -ne 0 ]; then
+            echo "::error title=launch::$(printf '%s' "$start_out" | tr '\n' ' ' | cut -c1-250)"
+          fi
           # The first run unpacks ~260 MB before it can even fail to exec node. Watch for the
           # outcomes that matter and stop as soon as one of them happens.
           for i in $(seq 1 60); do

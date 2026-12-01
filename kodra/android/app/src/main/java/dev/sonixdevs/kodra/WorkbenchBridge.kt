@@ -1,6 +1,7 @@
 package dev.sonixdevs.kodra
 
 import android.net.Uri
+import android.util.Log
 import android.webkit.WebView
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
@@ -18,16 +19,42 @@ import org.json.JSONObject
  * Listener semantics come from AndroidX WebKit (`WebViewCompat.addWebMessageListener`);
  * the platform `WebView` class has no such API, and the feature is offered by the
  * updatable WebView provider rather than by the OS version.
+ *
+ * [allowedOrigins] is the authority check. The origin rule handed to the provider is the
+ * exact loopback origin whenever the provider accepts it, but the fallback rule is `*`
+ * (see MainActivity), and `*` on its own would let any document that ends up in the WebView
+ * talk to the device. Every message is therefore checked against the origin the server
+ * bound to, and anything else is dropped before a method is looked at.
  */
 class WorkbenchBridge(
     private val activity: MainActivity,
     private val webView: WebView,
     private val filePicker: FilePickerBridge
 ) {
+    /**
+     * Exact origins the bridge answers. Empty means "not configured yet" and refuses
+     * everything, which is the safe state before the server has bound.
+     */
+    @Volatile
+    var allowedOrigins: Set<String> = emptySet()
+
     fun listener(): WebViewCompat.WebMessageListener =
-        WebViewCompat.WebMessageListener { _, message: WebMessageCompat, _: Uri?, _: Boolean, reply: JavaScriptReplyProxy ->
+        WebViewCompat.WebMessageListener { _, message: WebMessageCompat, sourceOrigin: Uri?, _: Boolean, reply: JavaScriptReplyProxy ->
+            if (!isAllowed(sourceOrigin)) {
+                Log.w(TAG, "message from rejected origin $sourceOrigin")
+                send(reply, errorResponse("", "origin not allowed"))
+                return@WebMessageListener
+            }
             handle(message.data ?: "", reply)
         }
+
+    /**
+     * `sourceOrigin` arrives as `http://127.0.0.1:41234`; a trailing slash or an opaque
+     * origin ("null") must not match. Comparison is on the normalized string, so a page on
+     * another port — another local server, an injected frame — is refused.
+     */
+    private fun isAllowed(source: Uri?): Boolean =
+        OriginRule.isAllowed(allowedOrigins, source?.toString())
 
     private fun handle(message: String, reply: JavaScriptReplyProxy) {
         val request = runCatching { JSONObject(message) }.getOrElse {
@@ -100,5 +127,9 @@ class WorkbenchBridge(
     private fun send(reply: JavaScriptReplyProxy, json: String) {
         // The page can be torn down while a picker is open; posting then throws.
         runCatching { reply.postMessage(json) }
+    }
+
+    private companion object {
+        const val TAG = "KodraBridge"
     }
 }

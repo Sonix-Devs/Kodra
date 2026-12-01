@@ -67,11 +67,25 @@ class ServerProcess(private val context: Context) {
         }
 
         Log.i(TAG, "Starting ${pb.command().joinToString(" ")}".let(TokenManager::redact))
-        proc = pb.start()
+        // The usual reason this throws is the one the emulator test exists for: the payload's
+        // binaries are aarch64 and the device is not. Name that in the exception, because the
+        // IOException alone reads like a missing file.
+        proc = try {
+            pb.start()
+        } catch (e: java.io.IOException) {
+            throw IllegalStateException(
+                "could not execute ${node.absolutePath}: ${e.message} — " +
+                    "the bundled runtime is built for arm64 only, and exec from app storage " +
+                    "must be permitted (targetSdk 28 allows it)",
+                e,
+            )
+        }
 
-        // Wait for bound line (15s) — parse host:port for WebView
+        // Wait for the bound line — parse host:port for the WebView. A cold first start on a
+        // slow tablet has to unpack nothing by this point but does load a large JS bundle,
+        // and 15s was measured on a desktop runner, not on the device this runs on.
         val reader = proc!!.inputStream.bufferedReader()
-        val deadline = System.currentTimeMillis() + 15_000
+        val deadline = System.currentTimeMillis() + 60_000
         var line: String?
         while (System.currentTimeMillis() < deadline) {
             line = reader.readLine() ?: break
@@ -85,7 +99,7 @@ class ServerProcess(private val context: Context) {
             }
         }
         stop()
-        throw IllegalStateException("Server did not bind within 15s — check bootstrap/node")
+        throw IllegalStateException("the server did not bind within 60s — check Android/data/dev.sonixdevs.kodra/files/usr/bin/node")
     }
 
     private fun parseBound(line: String): Bound? =

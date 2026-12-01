@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The workbench is served from a loopback HTTP server, and Android's default policy for
+  targetSdk 28 is "no cleartext anywhere". Without this file the WebView refuses the very
+  page the app exists to show (ERR_CLEARTEXT_NOT_PERMITTED), which looks like a dead server.
+
+  Cleartext is permitted for loopback only, and it stays refused for everything else, so a
+  link the workbench opens cannot downgrade to plain HTTP.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

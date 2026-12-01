@@ -16,4 +16,13 @@
     <string name="err_server_unreachable">Kodra server is not reachable: %1$s</string>
     <string name="progress_preparing">Preparing Kodra…</string>
     <string name="progress_phase">%1$s (%2$d%%)</string>
+    <string name="err_start_title">Kodra could not start</string>
+    <string name="err_crash_title">Kodra stopped unexpectedly last time</string>
+    <string name="err_copy">Copy log</string>
+    <string name="err_copied">Log copied</string>
+    <string name="err_continue">Continue</string>
+    <string name="err_retry">Retry</string>
+    <string name="err_crash_hint">The full text is also in Android/data/dev.sonixdevs.kodra/files/crash.log and /storage/emulated/0/Kodra/crash.log</string>
+    <string name="err_payload_not_runnable">The bundled runtime could not be executed on this device. A debug APK built for arm64 on an x86 emulator is the usual cause; on a real device this means the unpacked binaries are missing or blocked.</string>
+    <string name="progress_unpacking">Unpacking payload — first run only, ~260 MB</string>
 </resources>

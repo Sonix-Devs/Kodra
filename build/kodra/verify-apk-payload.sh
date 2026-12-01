@@ -77,6 +77,35 @@ if [ -f "$sample" ]; then
 	echo "settings.json: identical to $sample"
 fi
 
+# The payload's digest proves the parts are the ones CI packed, not what CI packed. The
+# extension directories are the part a staging mistake would silently drop — the digest would
+# still match, because it is computed from the same tree. So the reassembled server archive is
+# listed and every pinned extension must be inside it.
+pins="${4:-kodra/extensions/pinned.json}"
+if [ -f "$pins" ]; then
+	listing="$work/reh-listing.txt"
+	tar -tzf "$work/reh-web.joined" >"$listing" || {
+		echo "::error title=APK payload::the server archive is not a readable tar.gz"
+		exit 1
+	}
+	missing=""
+	for id in $(python3 -c 'import json,sys;print("\n".join(e["id"] for e in json.load(open(sys.argv[1]))["extensions"]))' "$pins") \
+		$(ls kodra/extensions 2>/dev/null | grep -v -e pinned.json -e test); do
+		grep -qE "^\./extensions/$id/package\.json$" "$listing" || missing="$missing $id"
+	done
+	if [ -n "$missing" ]; then
+		echo "::error title=APK payload::the server archive is missing extensions:$missing"
+		exit 1
+	fi
+	echo "extensions in the server archive: $(grep -cE '^\./extensions/[^/]+/package\.json$' "$listing")"
+	summarize "extensions in the server archive: $(grep -cE '^\./extensions/[^/]+/package\.json$' "$listing")"
+	# The upstream provider must not be there: it registers the same `github` id as ours.
+	if grep -qE '^\./extensions/github-authentication/' "$listing"; then
+		echo "::error title=APK payload::the upstream github-authentication extension is still in the payload"
+		exit 1
+	fi
+fi
+
 # The two extension manifests are small enough to check by name.
 for expected in settings.json extensions-manifest.properties bundle-manifest.properties; do
 	[ -f "$work/assets/$expected" ] || {

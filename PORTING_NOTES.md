@@ -535,3 +535,28 @@ reachable from CI: lint does not run the app and the unit tests never construct 
 cannot run node — the payload is arm64 and the emulator is x86_64 — so its required outcome is
 the opposite: the app must *reach the error screen* and stay alive. That is the arm64/x86_64
 mismatch doing the work of a fault injection test.
+
+### The audit the crash made necessary
+
+The origin rule was one of four launch-time failures. The other three, found by reading every
+API call in `onCreate`, `KodraApp`, `KodraService`, `ServerProcess` and `BootstrapInstaller`:
+
+* **No `INTERNET` permission.** Android gates `socket()` and `bind()` on it whatever the
+  address is, so the loopback server could never have listened and the credential channel could
+  never have accepted a connection. The symptom would have been "the server did not bind within
+  60s" with nothing pointing at the manifest, and the emulator cannot catch it because node
+  does not execute on x86_64 at all.
+* **Cleartext.** `usesCleartextTraffic="false"` with targetSdk 28 refuses
+  `http://127.0.0.1:<port>` — the WebView's own page. A network security config now permits
+  cleartext for loopback only.
+* **The foreground notification icon** was `mipmap/ic_launcher`, a full-colour adaptive icon
+  where the platform wants a silhouette; `startForeground` now takes a dedicated glyph and goes
+  through `ServiceCompat` with the declared `dataSync` type, which is what Android 14 requires
+  even though targetSdk 28 does not enforce it yet.
+
+Checked and left alone: `targetSdk 28` keeps exec from app-private storage legal (29+ forbids
+it), `MANAGE_EXTERNAL_STORAGE` follows the `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`
+intent with a fallback for API 30- and `Environment.isExternalStorageManager()` for 30+,
+`POST_NOTIFICATIONS` is requested only on 33+, `registerReceiver` uses `RECEIVER_NOT_EXPORTED`
+on 33+ and the deprecated form below it, and notification channels exist before the service
+posts anything (`KodraApp` creates them first).

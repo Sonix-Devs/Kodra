@@ -229,56 +229,77 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Install, launch and watch the app
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 33
-          target: google_apis
-          arch: x86_64
-          disable-animations: true
-          # Software rendering: the runner has no GPU, and a Vulkan attempt aborts the boot.
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: |
-            set -x
-            apk=$(find apk -name '*.apk' | head -n1)
-            adb install -r "$apk"
-            adb shell am start -W -n dev.sonixdevs.kodra/.MainActivity
-            # The first run unpacks ~260 MB before it can even fail to exec node. Watch for
-            # the three outcomes that matter and stop as soon as one of them happens.
-            for i in $(seq 1 60); do
-              adb logcat -d > logcat.txt || true
-              if grep -q 'FATAL EXCEPTION' logcat.txt; then
-                echo "the app crashed during launch"
-                break
-              fi
-              if grep -qE 'server start failed|could not execute' logcat.txt; then
-                echo "the app reached its error path, which is the expected result here"
-                break
-              fi
-              if ! adb shell pidof dev.sonixdevs.kodra > /dev/null; then
-                echo "the process is gone without a report"
-                break
-              fi
-              sleep 5
-            done
-            adb logcat -d > logcat.txt || true
-            adb exec-out screencap -p > screenshot.png || true
-            adb shell pidof dev.sonixdevs.kodra || echo "::warning title=emulator::the app process is not running"
+      # The emulator is driven directly rather than through a wrapper action: a wrapper's
+      # internal failure arrives as "exit code 1" with the reason in a log this environment
+      # cannot read. Every step below reports its own reason as an annotation.
+      - name: Create an AVD
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --install "system-images;android-33;google_apis;x86_64" "emulator" "platform-tools" > avd.log 2>&1 || {
+            tail -30 avd.log
+            echo "::error title=emulator::the SDK packages could not be installed (see avd.log)"
+            exit 1
+          }
+          echo no | avdmanager create avd -n kodra -k "system-images;android-33;google_apis;x86_64" --force >> avd.log 2>&1 || {
+            tail -30 avd.log
+            echo "::error title=emulator::the AVD could not be created"
+            exit 1
+          }
+          echo created
 
-      - name: Fail on a crash, upload the evidence
+      - name: Boot the emulator
+        run: |
+          set -euo pipefail
+          "$ANDROID_SDK_ROOT/emulator/emulator" -avd kodra -no-window -gpu swiftshader_indirect \
+            -no-snapshot -noaudio -no-boot-anim > emulator.log 2>&1 &
+          adb wait-for-device
+          booted=""
+          for i in $(seq 1 90); do
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then booted=yes; break; fi
+            sleep 3
+          done
+          if [ -z "$booted" ]; then
+            tail -40 emulator.log | while IFS= read -r line; do echo "::error title=emulator-boot::${line:0:280}"; done
+            exit 1
+          fi
+          adb shell input keyevent 82 || true
+          echo "booted: $(adb shell getprop ro.build.version.release | tr -d '\r') / $(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
+
+      - name: Install, launch and watch the app
+        run: |
+          set -x
+          set +e
+          apk=$(find apk -name '*.apk' | head -n1)
+          echo "apk: $apk ($(stat -c %s "$apk") bytes)"
+          adb logcat -c
+          adb install -r "$apk"
+          adb shell am start -W -n dev.sonixdevs.kodra/.MainActivity
+          # The first run unpacks ~260 MB before it can even fail to exec node. Watch for the
+          # outcomes that matter and stop as soon as one of them happens.
+          for i in $(seq 1 60); do
+            adb logcat -d > logcat.txt 2>/dev/null
+            if grep -q 'FATAL EXCEPTION' logcat.txt; then echo "crash observed"; break; fi
+            if grep -qE 'server start failed|could not execute|Start failed' logcat.txt; then
+              echo "the app reached its error path, which is the expected result here"; break
+            fi
+            sleep 5
+          done
+          adb logcat -d > logcat.txt 2>/dev/null
+          adb exec-out screencap -p > screenshot.png 2>/dev/null
+          exit 0
+
+      - name: Fail on a crash, report what happened
         if: always()
         run: |
           set -euo pipefail
           echo "### Emulator launch" >> "$GITHUB_STEP_SUMMARY"
           if [ ! -s logcat.txt ]; then
-            echo "::error title=emulator::no logcat was captured — the emulator script did not run"
+            echo "::error title=emulator::no logcat was captured — the app was never installed or the emulator never booted"
             exit 1
           fi
           crashes=$(grep -c 'FATAL EXCEPTION' logcat.txt || true)
-          echo "- fatal exceptions: $crashes" >> "$GITHUB_STEP_SUMMARY"
-          # Every line of the crash goes into the annotation: the job log is served from
-          # blob storage that the development environment cannot read.
-          if [ "$crashes" -gt 0 ]; then
+          echo "- fatal exceptions: ${crashes:-0}" >> "$GITHUB_STEP_SUMMARY"
+          if [ "${crashes:-0}" -gt 0 ]; then
             grep -A 25 'FATAL EXCEPTION' logcat.txt | head -60 | while IFS= read -r line; do
               escaped="${line//'%'/'%25'}"; escaped="${escaped//$'\r'/'%0D'}"
               echo "::error title=FATAL EXCEPTION::${escaped:0:280}"
@@ -290,6 +311,13 @@ jobs:
           if grep -qE 'allowedOriginRules .* is invalid|IllegalArgumentException' logcat.txt; then
             grep -E 'allowedOriginRules|IllegalArgumentException' logcat.txt | head -10 | while IFS= read -r line; do
               echo "::error title=Launch setup::${line:0:280}"
+            done
+            exit 1
+          fi
+          if ! grep -qE 'server start failed|could not execute|Start failed|Kodra is running' logcat.txt; then
+            echo "::error title=emulator::neither a running server nor an explained failure appeared in 5 minutes"
+            grep -E 'Kodra' logcat.txt | tail -20 | while IFS= read -r line; do
+              echo "::error title=logcat::${line:0:280}"
             done
             exit 1
           fi

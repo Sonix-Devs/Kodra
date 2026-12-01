@@ -242,14 +242,21 @@ jobs:
           # last one; CRs are folded to newlines and the progress bars dropped before anything
           # is annotated. The job log itself lives in storage this environment cannot read.
           annotate() {
-            tr '\r' '\n' < avd.log | grep -vE '^\[=*|^Loading|^Fetch|^Prepare|^Computing|^ *\||^$' | tail -n 20 | while IFS= read -r line; do
+            # The deprecation banner is the loudest thing in this log and says nothing about
+            # the failure; the error lines are what get annotated, then the tail for context.
+            { tr '\r' '\n' < avd.log | grep -iE 'error|fail|not found|unable|invalid|denied|no such' ; \
+              tr '\r' '\n' < avd.log | grep -vE '^\[=*|^Loading|^Fetch|^Prepare|^Computing|^ *\||^$' | tail -n 8; } \
+              | awk '!seen[$0]++' | while IFS= read -r line; do
               escaped="${line//'%'/'%25'}"
               echo "::error title=$1::${escaped:0:280}"
             done
             exit 1
           }
           echo "sdkmanager: $(command -v sdkmanager || echo missing)"
-          yes | sdkmanager --licenses > avd.log 2>&1 || true
+          # `yes |` is not usable under pipefail: when sdkmanager exits, yes receives SIGPIPE
+          # and the pipeline reports 141 as a failure. Licences are accepted with an explicit
+          # answer instead.
+          printf 'y\ny\ny\ny\ny\ny\ny\ny\n' | sdkmanager --licenses > avd.log 2>&1 || true
           # The repository does not publish every image for every host, and which one exists
           # is not knowable from here; the first image that installs is the one used.
           chosen=""
@@ -259,7 +266,7 @@ jobs:
             "system-images;android-30;google_apis;x86_64" \
             "system-images;android-33;default;x86_64"; do
             echo "trying $img"
-            if yes | sdkmanager --install "$img" "emulator" "platform-tools" >> avd.log 2>&1; then
+            if sdkmanager --install "$img" "emulator" "platform-tools" < /dev/null >> avd.log 2>&1; then
               chosen="$img"
               break
             fi

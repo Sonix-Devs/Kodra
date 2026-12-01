@@ -490,3 +490,48 @@ What remains is the honest arrangement:
 * `smoke-server.sh` is the only judge, because it runs inside the chroot.
 * Its first check now prints the prefix listing, `prefix/bin`, the uid and the machine, so a
   failure distinguishes "file absent" from "not executable" from "prefix invisible".
+
+## 2026-11-27 — first real device launch: an origin rule that is not a rule
+
+The debug APK installed on a Xiaomi tablet and died in `onCreate`:
+
+```
+java.lang.IllegalArgumentException: allowedOriginRules http://127.0.0.1:* is invalid
+  at androidx.webkit.WebViewCompat.addWebMessageListener
+  at dev.sonixdevs.kodra.MainActivity.onCreate(MainActivity.kt:153)
+```
+
+`addWebMessageListener` takes *origins*, and an origin has a port; `*` is only legal for the
+host part. Two things were wrong, not one:
+
+1. The rule itself. A port wildcard is rejected outright, so the listener has to be registered
+   for the origin the server actually bound to — which is only known once the server has bound
+   (it asks for port 0). Registration therefore moved from `onCreate` to just before `loadUrl`,
+   the one place that runs after the binder delivers the port and before the page exists.
+2. The assumption behind it: that a rule could be written before the port existed. With `*`
+   as a fallback (an older provider may refuse an IP literal) the rule no longer protects
+   anything, so the check moved into the listener: every message's `sourceOrigin` is compared
+   with the exact bound origin by `OriginRule`, which has unit tests on the JVM. The wildcard
+   fallback now narrows nothing.
+
+Two more failures were waiting behind that one, both invisible until the crash was fixed:
+
+* `android:usesCleartextTraffic="false"` with targetSdk 28 disallows cleartext everywhere,
+  including `http://127.0.0.1:<port>`. The WebView would have refused the workbench page with
+  `ERR_CLEARTEXT_NOT_PERMITTED`, which reads as "server unreachable". A network security
+  config now permits cleartext for `127.0.0.1` and `localhost` only.
+* A notification small icon taken from `mipmap/ic_launcher` is a full-colour bitmap where the
+  platform wants a silhouette; `startForeground` now uses a dedicated glyph drawable and goes
+  through `ServiceCompat` with the declared `dataSync` type.
+
+And the structural gap the crash exposed: a launch failure produced a notification that said
+"see logs" and nothing on screen. Now an uncaught-exception handler writes
+`crash.log` (app external files dir and, best effort, `/storage/emulated/0/Kodra/`), the next
+launch opens on that text with a Copy button, and the service broadcasts the stack trace of a
+failed unpack or a node that cannot execute, which the activity renders as an error screen.
+
+The emulator job (`launch-test` in `kodra-android.yml`) exists because none of this was
+reachable from CI: lint does not run the app and the unit tests never construct a WebView. It
+cannot run node — the payload is arm64 and the emulator is x86_64 — so its required outcome is
+the opposite: the app must *reach the error screen* and stay alive. That is the arm64/x86_64
+mismatch doing the work of a fault injection test.

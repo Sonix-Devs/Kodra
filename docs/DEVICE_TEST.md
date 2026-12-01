@@ -17,6 +17,13 @@ adb logcat -c                       # clear, so a report starts at the launch
 adb shell settings put global window_animation_scale 0   # optional, steadier frames
 ```
 
+If the app dies before it can draw anything, it now writes down why itself: the stack trace
+goes to `Android/data/dev.sonixdevs.kodra/files/crash.log` and, when all-files access has been
+granted, to `/storage/emulated/0/Kodra/crash.log`. The next launch opens on that report with a
+**Copy log** button, so a report can be pasted from the tablet without a cable. A failure in
+the first-run unpack or in starting the server gets the same treatment on the spot, with the
+cause as the headline instead of a blank screen.
+
 Filters used below (`-s` matters: the app logs under these tags):
 
 ```bash
@@ -37,7 +44,10 @@ workbench. Under one minute on a modern device; several minutes on eMMC.
 uses a different filesystem and a different `AssetManager` than the runner.
 
 **If it fails, send:**
-- the phase label and percentage where it stopped (screenshot),
+- the phase label and percentage where it stopped (screenshot); the error screen has a
+  **Copy log** button, which is enough on its own,
+- `Android/data/dev.sonixdevs.kodra/files/crash.log` if the app closed instead of showing
+  the error screen,
 - `adb shell run-as dev.sonixdevs.kodra ls -la files/ files/usr files/usr/bin`,
 - `adb shell run-as dev.sonixdevs.kodra cat files/bootstrap/version`,
 - `adb logcat -d -s KodraBootstrap:*` (the installer logs the failing asset and both digests).

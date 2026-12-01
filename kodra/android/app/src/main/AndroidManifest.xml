@@ -4,6 +4,10 @@
 
     <!-- Stage 3: minimal permissions. MANAGE_EXTERNAL_STORAGE via targetSdk 28 special handling;
          foregroundService + wakeLock for server lifetime; internet only for loopback (no cleartext needed). -->
+    <!-- Not for the internet: Android gates every socket, including a bind to 127.0.0.1, on
+         this permission. Without it the node server cannot listen, the credential channel
+         cannot accept a connection, and the failure reads as "server did not bind". -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

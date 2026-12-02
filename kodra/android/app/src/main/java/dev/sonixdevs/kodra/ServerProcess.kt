@@ -26,6 +26,7 @@ class ServerProcess(private val context: Context) {
 
     fun start(tokenFile: File, layout: BootstrapInstaller.Layout): Bound {
         val node = File(layout.prefix, "bin/node")
+        val userData = File(context.filesDir, "user-data")
         val serverJs = File(layout.reh, "out/server-main.js")
         // A build without the staged payload (see BootstrapInstaller) has no node and no
         // server; fail with a named exception so the activity can say which one is missing.
@@ -43,10 +44,14 @@ class ServerProcess(private val context: Context) {
             // --without-connection-token as well is a hard parse error in
             // serverConnectionToken.ts, and would disable authentication anyway.
             "--connection-token-file", tokenFile.absolutePath,
-            "--user-data-dir", File(context.filesDir, "user-data").absolutePath,
+            "--user-data-dir", userData.absolutePath,
             // Extensions must be writable and must survive a runtime upgrade of the REH
             // package, so they live beside user-data instead of inside the unpacked tree.
-            "--extensions-dir", File(context.filesDir, "extensions").absolutePath
+            "--extensions-dir", File(context.filesDir, "extensions").absolutePath,
+            // The server's own log is the only account that survives the exit: node's
+            // console output on a pipe is asynchronous and a process that calls exit() can
+            // lose all of it, which is exactly what the first device report showed.
+            "--log", if (BuildConfig.DEBUG) "trace" else "info"
         ).apply {
             // One place defines the child environment, so the server, the terminals it
             // spawns and any `git` they run all see the same PATH, HOME and SHELL.
@@ -62,6 +67,10 @@ class ServerProcess(private val context: Context) {
             // Kodra's own extensions (the `github` auth provider, the first-run dialog) find
             // the prefix through this rather than guessing it from HOME.
             environment()["KODRA_PREFIX"] = layout.prefix.absolutePath
+            // --trace-exit prints a stack trace for every process.exit() the server calls,
+            // and --trace-uncaught does the same for an uncaught throw; a silent exit is
+            // otherwise indistinguishable from a crash that never printed.
+            environment()["NODE_OPTIONS"] = "--trace-exit --trace-uncaught"
             directory(layout.home)
             redirectErrorStream(true)
         }
@@ -85,21 +94,67 @@ class ServerProcess(private val context: Context) {
         // slow tablet has to unpack nothing by this point but does load a large JS bundle,
         // and 15s was measured on a desktop runner, not on the device this runs on.
         val reader = proc!!.inputStream.bufferedReader()
-        val deadline = System.currentTimeMillis() + 60_000
+        val tail = ServerOutput.Tail()
+        val deadline = System.currentTimeMillis() + TIMEOUT_MS
         var line: String?
         while (System.currentTimeMillis() < deadline) {
+            // EOF is not a timeout: the process is gone, and saying "did not bind within
+            // 60s" about a server that died in two seconds sent the first device report
+            // looking in the wrong place.
             line = reader.readLine() ?: break
             val redacted = TokenManager.redact(line)
+            tail.add(redacted)
             Log.i(TAG, redacted)
             (parseBound(line) ?: parseBoundWebUi(line))?.let {
                 bound.set(it)
                 // Keep draining logs on background thread
-                drainInBackground(reader)
+                drainInBackground(reader, tail)
                 return it
             }
         }
+        val exited = runCatching { proc?.let { if (it.isAlive) null else it.exitValue() } }.getOrNull()
+        val report = runCatching {
+            ServerOutput.describe(
+                exitCode = exited,
+                tail = tail.last(),
+                logTail = serverLogTail(userData),
+                timeoutSeconds = (TIMEOUT_MS / 1000).toInt(),
+            )
+        }.getOrElse { "the server stopped without a usable report: ${it.message}" }
+        writeServerLog(report)
         stop()
-        throw IllegalStateException("the server did not bind within 60s — check Android/data/dev.sonixdevs.kodra/files/usr/bin/node")
+        throw IllegalStateException(report)
+    }
+
+    /**
+     * The tail of the newest files under `<user-data>/logs`, where the server writes once its
+     * logging is up. Best effort: a server that dies before logging still has its console
+     * output in the exception, and one that dies after it leaves this.
+     */
+    private fun serverLogTail(userData: File): String {
+        val logs = File(userData, "logs")
+        if (!logs.isDirectory) return ""
+        val newest = runCatching {
+            logs.walkTopDown()
+                .filter { it.isFile && it.length() > 0 }
+                .sortedByDescending { it.lastModified() }
+                .take(3)
+                .toList()
+        }.getOrDefault(emptyList())
+        return newest.joinToString("\n") { file ->
+            val text = runCatching { file.readLines().takeLast(20).joinToString("\n") }
+                .getOrDefault("(unreadable)")
+            "== ${file.name}\n$text"
+        }
+    }
+
+    /** The report also lands in a file, so it can be pulled off the device without adb. */
+    private fun writeServerLog(report: String) {
+        runCatching {
+            val dir = File(context.filesDir, "logs")
+            dir.mkdirs()
+            File(dir, "server.log").appendText(report + "\n")
+        }
     }
 
     private fun parseBound(line: String): Bound? =
@@ -112,12 +167,14 @@ class ServerProcess(private val context: Context) {
             Bound(it.groups["host"]!!.value, it.groups["port"]!!.value.toInt())
         }
 
-    private fun drainInBackground(r: BufferedReader) {
+    private fun drainInBackground(r: BufferedReader, tail: ServerOutput.Tail) {
         Thread {
             try {
                 var l: String?
                 while (r.readLine().also { l = it } != null) {
-                    Log.i(TAG, TokenManager.redact(l!!))
+                    val redacted = TokenManager.redact(l!!)
+                    tail.add(redacted)
+                    Log.i(TAG, redacted)
                 }
             } catch (_: Exception) {}
         }.also { it.isDaemon = true; it.start() }
@@ -135,7 +192,11 @@ class ServerProcess(private val context: Context) {
 
     fun isAlive(): Boolean = proc?.isAlive == true
 
-    companion object { const val TAG = "KodraService" }
+    companion object {
+        const val TAG = "KodraService"
+        /** First start unpacks nothing by now, but a cold tablet is slow; this is a ceiling. */
+        const val TIMEOUT_MS = 60_000L
+    }
 
     class BootstrapMissingException(msg: String) : IllegalStateException(msg)
 }

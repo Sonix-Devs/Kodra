@@ -581,3 +581,26 @@ what the next annotation has to say.
 
 Time-box (owner): one more hour on the chroot problem; it is closed here, and the remaining
 smoke failure is tracked as "server exits before binding", not as a blocked approach.
+
+## 2026-11-27 — "Blocked: the REH server exits before binding in the Android userland"
+
+State of the smoke test, after the mount question was closed:
+
+* The prefix **is** visible inside the chroot and its `node` **does** execute there: the run
+  logs `node runs: …` and the server process starts.
+* `node "$reh/out/server-main.js" --host 127.0.0.1 --port 0 --connection-token-file …` exits
+  **1** immediately, writing 333 bytes to its log — two bionic linker warnings about an unused
+  DT entry in `libc++_shared.so` and nothing of its own. A second attempt with only
+  `--host/--port/--connection-token-file` behaves the same.
+* The next run adds `--log trace` and prints the head of both logs plus the `VSCODE_LOGS`
+  directory, which is where the server writes when it fails this early.
+
+One measured detail worth keeping: inside the chroot, `test -x` reports **NOEXEC** for the very
+same `-rwxr-xr-x … bin/node` that the script then executes successfully. The check is not
+usable as a probe — execute the binary and read its exit status instead. That false negative is
+what the four pre-flight attempts were chasing.
+
+Status: **Blocked: REH server exits before binding in the Android userland.** Not the chroot,
+not the mount, not the payload digest. It is a server-start bug under bionic and it is worth
+less time than the device test (owner's call), so it is parked here with the trace flags in
+place rather than guessed at.

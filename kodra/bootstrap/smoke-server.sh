@@ -73,7 +73,10 @@ trap cleanup EXIT
 start_server() {
 	local log="$1"
 	shift
-	"$node" "$main" "$@" >"$log" 2>&1 &
+	# --log trace is the server's own idea of what it is doing: the silent exit has produced
+	# nothing but bionic linker warnings, and the trace is the only account available.
+	VSCODE_LOGS="$(dirname "$log")/vscode-logs" \
+		"$node" "$main" --log trace "$@" >"$log" 2>&1 &
 	server_pid=$!
 }
 
@@ -103,8 +106,9 @@ if port="$(wait_for_port "$server_log")"; then :; else
 		ci_notice "smoke-server" "the server binds without the data-dir flags; first log said: $(tail -n 3 "$server_log" | tr '\n' ' ')"
 	else
 		rc=$?
-		ci_error "smoke-server" "the server exited before binding ($rc): $(tail -n 20 "$server_log.minimal" | tr '\n' ' ' | cut -c1-600)"
-		ci_notice "smoke-server" "full first log: $(tail -n 20 "$server_log" | tr '\n' ' ' | cut -c1-600)"
+		ci_error "smoke-server" "the server exited before binding ($rc): $(head -n 20 "$server_log.minimal" | tr '\n' ' ' | cut -c1-600)"
+		ci_notice "smoke-server" "full first log: $(head -n 20 "$server_log" | tr '\n' ' ' | cut -c1-600)"
+		ci_notice "smoke-server" "server log files: $(find "$(dirname "$server_log")/vscode-logs" -type f 2>/dev/null | head -5 | tr '\n' ' ')"
 		exit 1
 	fi
 fi

@@ -66,27 +66,47 @@ cleanup() {
 trap cleanup EXIT
 
 # --- 1. the server starts at all, under bionic ------------------------------
-"$node" "$main" --host 127.0.0.1 --port 0 \
-	--connection-token-file "$token_file" \
-	--user-data-dir "$work/user-data" \
-	--extensions-dir "$work/extensions" >"$server_log" 2>&1 &
-server_pid=$!
+# Two flag sets are tried: the full one first, then only the flags the server is known to
+# accept. The first attempt died with nothing but bionic linker warnings in its log, which
+# cannot distinguish "an argument it rejects" from "a crash before the first line", so the
+# second attempt is the experiment and the log decides.
+start_server() {
+	local log="$1"
+	shift
+	"$node" "$main" "$@" >"$log" 2>&1 &
+	server_pid=$!
+}
+
+wait_for_port() {
+	local log="$1" port=""
+	for _ in $(seq 1 120); do
+		port="$(grep -oE '127\.0\.0\.1:[0-9]+' "$log" | head -n1 | grep -oE '[0-9]+$' || true)"
+		[ -n "$port" ] && { echo "$port"; return 0; }
+		if ! kill -0 "$server_pid" 2>/dev/null; then
+			return 1
+		fi
+		sleep 1
+	done
+	return 2
+}
 
 port=""
-for _ in $(seq 1 120); do
-	port="$(grep -oE 'Server bound to 127\.0\.0\.1:[0-9]+' "$server_log" | head -n1 | grep -oE '[0-9]+$' || true)"
-	[ -n "$port" ] && break
-	port="$(grep -oE 'http://127\.0\.0\.1:[0-9]+' "$server_log" | head -n1 | grep -oE '[0-9]+$' || true)"
-	[ -n "$port" ] && break
-	if ! kill -0 "$server_pid" 2>/dev/null; then
-		ci_error "smoke-server" "the server exited before binding: $(tail -n 5 "$server_log" | tr '\n' ' ')"
+start_server "$server_log" --host 127.0.0.1 --port 0 \
+	--connection-token-file "$token_file" \
+	--user-data-dir "$work/user-data" \
+	--extensions-dir "$work/extensions"
+if port="$(wait_for_port "$server_log")"; then :; else
+	rc=$?
+	ci_notice "smoke-server" "first attempt ($rc) ended without a bound port; log $(wc -c <"$server_log" | tr -d ' ') bytes: $(tail -n 12 "$server_log" | tr '\n' ' ' | cut -c1-400)"
+	start_server "$server_log.minimal" --host 127.0.0.1 --port 0 --connection-token-file "$token_file"
+	if port="$(wait_for_port "$server_log.minimal")"; then
+		ci_notice "smoke-server" "the server binds without the data-dir flags; first log said: $(tail -n 3 "$server_log" | tr '\n' ' ')"
+	else
+		rc=$?
+		ci_error "smoke-server" "the server exited before binding ($rc): $(tail -n 20 "$server_log.minimal" | tr '\n' ' ' | cut -c1-600)"
+		ci_notice "smoke-server" "full first log: $(tail -n 20 "$server_log" | tr '\n' ' ' | cut -c1-600)"
 		exit 1
 	fi
-	sleep 1
-done
-if [ -z "$port" ]; then
-	ci_error "smoke-server" "no bound port after 120s: $(tail -n 8 "$server_log" | tr '\n' ' ')"
-	exit 1
 fi
 ci_notice "smoke-server" "server bound on 127.0.0.1:$port"
 

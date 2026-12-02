@@ -560,3 +560,24 @@ intent with a fallback for API 30- and `Environment.isExternalStorageManager()` 
 `POST_NOTIFICATIONS` is requested only on 33+, `registerReceiver` uses `RECEIVER_NOT_EXPORTED`
 on 33+ and the deprecated form below it, and notification channels exist before the service
 posts anything (`KodraApp` creates them first).
+
+## 2026-11-27 — chroot: solved. The server, not the mount, is what fails now
+
+The bind-mount question that ate four two-and-a-half-hour runs was not the mount. Once the
+host-side pre-flight was removed (it was answering a question about the host) and `run()`
+re-established the mount itself, the chroot executed the prefix's node — the smoke's own log
+line says `node runs: ...` — and then stopped at the next real problem:
+
+```
+failure | smoke-server | the server exited before binding: linker: Warning: "…/libc++_shared.so"
+          unused DT entry: … (ignoring)  WARNING: linker: … (ignoring)
+```
+
+So the binding failure is `server-main.js` ending before it prints a port, with nothing of its
+own in the log. That is a different bug and it is not the chroot. The smoke now tries the full
+flag set, and a second time with only `--host/--port/--connection-token-file`, reporting both
+logs — the difference between "an argument it rejects" and "a crash before its first line" is
+what the next annotation has to say.
+
+Time-box (owner): one more hour on the chroot problem; it is closed here, and the remaining
+smoke failure is tracked as "server exits before binding", not as a blocked approach.

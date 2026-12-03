@@ -1,0 +1,16 @@
+{
+  "name": "kodra-welcome",
+  "displayName": "Kodra Welcome",
+  "description": "The first-run dialog: sign in to GitHub, or continue without signing in.",
+  "publisher": "kodra",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "vscode": "*" },
+  "extensionKind": ["workspace"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": {
+    "virtualWorkspaces": true,
+    "untrustedWorkspaces": { "supported": true }
+  }
+}

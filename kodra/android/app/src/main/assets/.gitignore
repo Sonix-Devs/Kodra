@@ -1,0 +1,7 @@
+# The payload is built by CI (see .github/workflows/kodra-android.yml) and staged here
+# for the APK build; it is ~260 MB of binaries and must never enter the repository.
+*.tar.gz
+bundle-manifest.properties
+settings.json
+# Payload parts: AAPT2 gunzips any asset named *.gz, so parts carry no such suffix.
+*.part*

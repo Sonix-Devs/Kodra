@@ -7,6 +7,9 @@ import android.os.Build
 class KodraApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Before anything else: a failure in the first-run unpack happens long before the
+        // activity can draw, and that is exactly the crash that needs to survive as a file.
+        CrashReporter.install(this)
         NotificationHelper.createChannel(this)
         // Keep WebView init off main-thread if needed; defer to MainActivity.
         if (BuildConfig.DEBUG) {

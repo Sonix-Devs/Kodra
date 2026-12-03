@@ -13,6 +13,13 @@ on:
 
 permissions:
   contents: read
+  # The payload comes from the bootstrap and REH workflows' artifacts, so a build of
+  # this workflow can assemble the one APK that carries everything.
+  actions: read
+  # Failures of the staging step are relayed as a PR comment: the job log is served from
+  # blob storage, which the environment this port is developed in cannot read, so the
+  # comment is the only channel that survives.
+  pull-requests: write
 
 jobs:
   lint-and-build:
@@ -24,7 +31,13 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: kodra/android
+          # kodra/extensions carries the pin register and the two Kodra extensions that
+          # the payload ships; without it here the staging step finds no pin file.
+          sparse-checkout: |
+            kodra/android
+            kodra/extensions
+            build/kodra
+            docs
 
       - name: Set up Java 17
         uses: actions/setup-java@v6.1.0
@@ -43,6 +56,94 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Stage the bootstrap payload into the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KODRA_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ ! -f build/kodra/stage-apk-payload.sh ]; then
+            echo "::error title=payload::build/kodra/stage-apk-payload.sh is missing from the checkout"
+            echo "sparse-checkout contents:" >&2
+            ls -la . build 2>&1 | head -30 >&2
+            exit 1
+          fi
+          bash build/kodra/stage-apk-payload.sh kodra/android/app/src/main/assets
+          # The workbench's defaults, copied byte for byte (JSONC comments included).
+          # stage-apk-payload.sh only writes the two archives and their manifest.
+          cp docs/sample-settings.json kodra/android/app/src/main/assets/settings.json
+
+      - name: Relay the staging log when staging fails
+        if: failure()
+        run: |
+          # The staging script relays its own tail, but a failure that kills the script
+          # outright (or one that happens in the tee pipeline) can lose those lines. This
+          # step reads the log file the script writes, so the reason is always visible as an
+          # annotation even when the job log is not.
+          log="${RUNNER_TEMP}/kodra-stage-apk.log"
+          if [ ! -s "$log" ]; then
+            echo "::error title=payload-log::staging wrote no log at $log"
+            exit 0
+          fi
+          tail -n 40 "$log" | while IFS= read -r line; do
+            echo "::error title=payload-log::${line:0:280}"
+          done
+
+      - name: Report staging failure on the pull request
+        if: failure() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          log="${RUNNER_TEMP}/kodra-stage-apk.log"
+          [ -s "$log" ] || { echo "no staging log was written"; exit 0; }
+          {
+            echo "<!-- kodra-stage-failure -->"
+            echo "**Payload staging failed** (\`${{ github.sha }}\`)"
+            echo
+            echo '```text'
+            tail -n 40 "$log"
+            echo '```'
+          } > "$RUNNER_TEMP/comment.md"
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file "$RUNNER_TEMP/comment.md"
+
+      - name: Check the preload the app runs
+        # The app copies this out of its assets on first use. A rename in the repository
+        # without a rename here would leave every server failure silent again — which is the
+        # bug the preload fixes — so its presence and syntax are asserted before the build.
+        run: |
+          set -euo pipefail
+          file=kodra/android/app/src/main/assets/preload-exit.cjs
+          test -f "$file" || { echo "::error title=preload::$file is missing"; exit 1; }
+          node --check "$file"
+          grep -q 'kodra-preload' "$file" || { echo "::error title=preload::the preload does not report exits"; exit 1; }
+          echo "preload ok: $(wc -c <"$file") bytes"
+
+      - name: Test the Kodra extensions
+        run: |
+          # The two payload extensions are tested against the real credential channel
+          # protocol and a stubbed `vscode` module: no device, no GitHub account, and the
+          # Device Flow is simulated the way the app completes it (the token appears after
+          # the code is entered).
+          node kodra/extensions/test/run-tests.cjs 2>&1 | tail -30
+
+      - name: Unit-test the bundle installer
+        working-directory: kodra/android
+        run: |
+          set -o pipefail
+          gradle --no-daemon :app:testDebugUnitTest --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-test.log"
+
+      - name: Report unit-test failures
+        if: failure()
+        run: |
+          log="$RUNNER_TEMP/gradle-test.log"
+          test -s "$log" || exit 0
+          # `e: file:///…kt:12:34` is the compiler's own wording for a test-source error;
+          # without it a compile failure is invisible, which is how it went unnoticed once.
+          { grep -E "^e: |^w: .*(is deprecated|never used)|FAILED|AssertionError|expected|BUILD FAILED|error:" "$log" | head -60 || true; } | while IFS= read -r line; do
+            escaped="${line//'%'/'%25'}"; escaped="${escaped//$'\r'/'%0D'}"
+            echo "::error title=Unit tests::${escaped}"
+          done
+
       - name: Assemble debug APK
         working-directory: kodra/android
         run: |
@@ -54,17 +155,30 @@ jobs:
         run: |
           log="$RUNNER_TEMP/gradle-build.log"
           test -s "$log" || exit 0
+          # Kotlin, AAPT2, the manifest merger and Gradle itself each phrase failures
+          # differently; all four patterns have to be collected or the annotation is
+          # useless from outside the run.
+          patterns='^e: |^w: .*error|error:|AAPT:|Android resource linking failed|Android resource compilation failed|Manifest merger failed|FAILURE: Build failed|What went wrong|Caused by:|> Task .*FAILED'
           {
             echo '### Gradle build failure'
             echo '```text'
-            grep -E '^e: |error:|What went wrong' -A3 "$log" | head -80 || true
+            grep -E "$patterns" -A2 "$log" | head -120 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          { grep -E '^e: |What went wrong' -A2 "$log" || true; } | head -40 | while IFS= read -r line; do
+          { grep -E "$patterns" -A1 "$log" || true; } | head -60 | while IFS= read -r line; do
             escaped="${line//'%'/'%25'}"
             escaped="${escaped//$'\r'/'%0D'}"
             echo "::error title=Gradle::${escaped}"
           done
+
+      - name: Verify the APK carries the payload
+        run: |
+          # The check lives in a script because the release workflow performs exactly the
+          # same one; two copies would drift, and this is the check that catches an APK
+          # which silently lost its payload.
+          bash build/kodra/verify-apk-payload.sh \
+            kodra/android/app/build/outputs/apk/debug/app-debug.apk \
+            kodra/android/app/src/main/assets
 
       - name: Upload APK
         uses: actions/upload-artifact@v7.0.2
@@ -75,6 +189,7 @@ jobs:
           retention-days: 14
 
       - name: Android Lint
+        if: always()
         working-directory: kodra/android
         continue-on-error: true
         run: gradle --no-daemon :app:lintDebug --stacktrace
@@ -85,5 +200,228 @@ jobs:
         with:
           name: kodra-lint-report
           path: kodra/android/app/build/reports/lint-results-debug.html
+          if-no-files-found: warn
+          retention-days: 14
+
+  # The payload is arm64 and an emulator is x86_64, so this job deliberately does NOT test
+  # that node runs. It tests what a first device launch crashed on: the activity's own setup
+  # (WebView origin rules, service start, cleartext policy) and the failure paths around the
+  # payload — a payload that cannot execute must produce the readable error screen, not a
+  # dead app. Native execution stays a device test (docs/DEVICE_TEST.md).
+  launch-test:
+    name: Launch the APK in an emulator
+    needs: lint-and-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            kodra/android
+            build/kodra
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Download the debug APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kodra-debug-apk
+          path: apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # The emulator is driven directly rather than through a wrapper action: a wrapper's
+      # internal failure arrives as "exit code 1" with the reason in a log this environment
+      # cannot read. Every step below reports its own reason as an annotation.
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4.0.4
+
+      - name: Create an AVD
+        run: |
+          set -o pipefail
+          # sdkmanager writes progress with carriage returns, so the useful line is not the
+          # last one; CRs are folded to newlines and the progress bars dropped before anything
+          # is annotated. The job log itself lives in storage this environment cannot read.
+          annotate() {
+            # The deprecation banner is the loudest thing in this log and says nothing about
+            # the failure; the error lines are what get annotated, then the tail for context.
+            { tr '\r' '\n' < avd.log | grep -iE 'error|fail|not found|unable|invalid|denied|no such' ; \
+              tr '\r' '\n' < avd.log | grep -vE '^\[=*|^Loading|^Fetch|^Prepare|^Computing|^ *\||^$' | tail -n 8; } \
+              | awk '!seen[$0]++' | while IFS= read -r line; do
+              escaped="${line//'%'/'%25'}"
+              echo "::error title=$1::${escaped:0:280}"
+            done
+            exit 1
+          }
+          echo "sdkmanager: $(command -v sdkmanager || echo missing)"
+          # `yes |` is not usable under pipefail: when sdkmanager exits, yes receives SIGPIPE
+          # and the pipeline reports 141 as a failure. Licences are accepted with an explicit
+          # answer instead.
+          printf 'y\ny\ny\ny\ny\ny\ny\ny\n' | sdkmanager --licenses > avd.log 2>&1 || true
+          # The repository does not publish every image for every host, and which one exists
+          # is not knowable from here; the first image that installs is the one used.
+          chosen=""
+          for img in \
+            "system-images;android-33;google_apis;x86_64" \
+            "system-images;android-34;google_apis;x86_64" \
+            "system-images;android-30;google_apis;x86_64" \
+            "system-images;android-33;default;x86_64"; do
+            echo "trying $img"
+            if sdkmanager --install "$img" "emulator" "platform-tools" < /dev/null >> avd.log 2>&1; then
+              chosen="$img"
+              break
+            fi
+          done
+          [ -n "$chosen" ] || annotate "sdk packages"
+          echo "image: $chosen"
+          echo no | avdmanager create avd -n kodra -k "$chosen" --force >> avd.log 2>&1 || annotate "avd create"
+          echo "avds: $(avdmanager list avd | grep -c 'Name:')"
+
+      - name: Boot the emulator
+        timeout-minutes: 10
+        run: |
+          set -u
+          echo "sdk root: ${ANDROID_SDK_ROOT:-unset}"
+          emulator="$(command -v emulator || echo "${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}/emulator/emulator")"
+          [ -x "$emulator" ] || { echo "::error title=emulator::no emulator binary at $emulator"; exit 1; }
+          "$emulator" -avd kodra -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim \
+            > emulator.log 2>&1 &
+          adb wait-for-device
+          booted=""
+          for i in $(seq 1 90); do
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then booted=yes; break; fi
+            sleep 3
+          done
+          if [ -z "$booted" ]; then
+            tail -n 30 emulator.log | while IFS= read -r line; do
+              echo "::error title=emulator-boot::${line:0:280}"
+            done
+            exit 1
+          fi
+          adb shell input keyevent 82 || true
+          echo "booted: $(adb shell getprop ro.build.version.release | tr -d '\r') / $(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
+
+      - name: Install, launch and watch the app
+        # Every adb call is bounded: a hung `adb install` of a 162 MB APK is indistinguishable
+        # from a slow emulator until the job hits its 45-minute limit and is cancelled, which
+        # says nothing. Nine minutes is generous for install plus first-run unpack.
+        timeout-minutes: 12
+        run: |
+          set -x
+          set +e
+          apk=$(find apk -name '*.apk' | head -n1)
+          echo "apk: $apk ($(stat -c %s "$apk") bytes)"
+          adb logcat -c
+          # The command's own words are the annotation: "could not be started" alone was the
+          # summary of a 162 MB install that failed for a reason only adb knows.
+          install_out="$(timeout 300 adb install -r "$apk" 2>&1)"
+          echo "$install_out"
+          case "$install_out" in
+            *Success*) ;;
+            *) echo "::error title=install::$(printf '%s' "$install_out" | tr '\n' ' ' | cut -c1-250)" ;;
+          esac
+          echo "packages: $(adb shell pm list packages 2>/dev/null | grep -c kodra)"
+          echo "storage: $(adb shell df -h /data 2>/dev/null | tail -n1)"
+          # `am start` exits non-zero when the activity cannot be started; its wording differs
+          # between releases ("Status: ok" is printed by some, not by others), so the exit code
+          # decides and the output is attached either way.
+          start_out="$(timeout 120 adb shell am start -W -n dev.sonixdevs.kodra/.MainActivity 2>&1)"
+          start_rc=$?
+          echo "$start_out"
+          # `am start -W` waits for the activity to report "Displayed". On a slow emulator the
+          # first run is still unpacking a 162 MB payload when that wait expires, so the exit
+          # code is 124 and the only output is "Starting: Intent ..." — which is not a launch
+          # failure and must not be annotated as one. The process is the authority here.
+          if [ "$start_rc" -eq 124 ]; then
+            echo "am start -W did not settle within 120 s; checking the process instead"
+          elif [ "$start_rc" -ne 0 ]; then
+            echo "::error title=launch::$(printf '%s' "$start_out" | tr '\n' ' ' | cut -c1-250)"
+          fi
+          pid="$(timeout 30 adb shell pidof dev.sonixdevs.kodra 2>/dev/null | tr -d '\r' | tr -d ' ')"
+          if [ -z "$pid" ]; then
+            for _ in $(seq 1 12); do
+              sleep 5
+              pid="$(timeout 30 adb shell pidof dev.sonixdevs.kodra 2>/dev/null | tr -d '\r' | tr -d ' ')"
+              [ -n "$pid" ] && break
+            done
+          fi
+          if [ -n "$pid" ]; then
+            echo "app process $pid is alive after launch"
+            echo "- app process after launch: $pid" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error title=launch::dev.sonixdevs.kodra has no process; the activity did not start"
+          fi
+          # The first run unpacks ~260 MB before it can even fail to exec node. Watch for the
+          # outcomes that matter and stop as soon as one of them happens.
+          for i in $(seq 1 60); do
+            adb logcat -d > logcat.txt 2>/dev/null
+            if grep -q 'FATAL EXCEPTION' logcat.txt; then echo "crash observed"; break; fi
+            if grep -qE 'server start failed|could not execute|Start failed' logcat.txt; then
+              echo "the app reached its error path, which is the expected result here"; break
+            fi
+            sleep 5
+          done
+          timeout 60 adb logcat -d > logcat.txt 2>/dev/null
+          timeout 60 adb exec-out screencap -p > screenshot.png 2>/dev/null
+          exit 0
+
+      - name: Fail on a crash, report what happened
+        if: always()
+        run: |
+          set -euo pipefail
+          echo "### Emulator launch" >> "$GITHUB_STEP_SUMMARY"
+          if [ ! -s logcat.txt ]; then
+            echo "::error title=emulator::no logcat was captured — the app was never installed or the emulator never booted"
+            exit 1
+          fi
+          crashes=$(grep -c 'FATAL EXCEPTION' logcat.txt || true)
+          echo "- fatal exceptions: ${crashes:-0}" >> "$GITHUB_STEP_SUMMARY"
+          if [ "${crashes:-0}" -gt 0 ]; then
+            grep -A 25 'FATAL EXCEPTION' logcat.txt | head -60 | while IFS= read -r line; do
+              escaped="${line//'%'/'%25'}"; escaped="${escaped//$'\r'/'%0D'}"
+              echo "::error title=FATAL EXCEPTION::${escaped:0:280}"
+            done
+            exit 1
+          fi
+          # The origin rule that killed the first device launch is an exception, not a log
+          # line: assert it is absent rather than assuming the crash grep covers it. Only
+          # exceptions that live in our own process count — the emulator's system apps throw
+          # IllegalArgumentExceptions of their own on every boot.
+          if grep -E 'IllegalArgumentException|allowedOriginRules' logcat.txt | grep -qE 'dev\.sonixdevs\.kodra|allowedOriginRules|addWebMessageListener'; then
+            grep -E 'IllegalArgumentException|allowedOriginRules|addWebMessageListener' logcat.txt \
+              | grep -E 'dev\.sonixdevs\.kodra|allowedOriginRules|addWebMessageListener' | head -10 \
+              | while IFS= read -r line; do
+                  echo "::error title=Launch setup::${line:0:280}"
+                done
+            exit 1
+          fi
+          if ! grep -qE 'server start failed|could not execute|Start failed|Kodra is running' logcat.txt; then
+            echo "::error title=emulator::neither a running server nor an explained failure appeared in 5 minutes"
+            grep -E 'Kodra' logcat.txt | tail -20 | while IFS= read -r line; do
+              echo "::error title=logcat::${line:0:280}"
+            done
+            exit 1
+          fi
+          grep -E 'Kodra(Service|Main|Bootstrap|Crash)' logcat.txt | tail -40 >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload logcat and screenshot
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: kodra-emulator-launch
+          path: |
+            logcat.txt
+            screenshot.png
           if-no-files-found: warn
           retention-days: 14

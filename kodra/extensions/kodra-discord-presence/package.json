@@ -1,0 +1,41 @@
+{
+  "name": "kodra-discord-presence",
+  "displayName": "Kodra Discord Presence",
+  "description": "Publishes the editor's activity to Discord through the app's presence service.",
+  "publisher": "kodra",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "vscode": "*" },
+  "extensionKind": ["workspace"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": {
+    "virtualWorkspaces": true,
+    "untrustedWorkspaces": { "supported": true }
+  },
+  "configuration": {
+    "title": "Kodra Discord Presence",
+    "properties": {
+      "kodra.discord.enabled": {
+        "type": "boolean",
+        "default": true,
+        "description": "Publish your editor activity to Discord. The app's presence service must exist in the build."
+      },
+      "kodra.discord.idleTimeoutSeconds": {
+        "type": "number",
+        "default": 300,
+        "description": "After this many seconds without an edit, the activity says idle."
+      },
+      "kodra.discord.hideFileNames": {
+        "type": "boolean",
+        "default": false,
+        "description": "Show only the workspace name, never the file being edited."
+      },
+      "kodra.discord.showElapsedTime": {
+        "type": "boolean",
+        "default": true,
+        "description": "Show how long the session has been running."
+      }
+    }
+  }
+}

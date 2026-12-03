@@ -1,0 +1,16 @@
+{
+  "name": "kodra-github-auth",
+  "displayName": "Kodra GitHub Authentication",
+  "description": "GitHub sign-in for Kodra through the Android app's Device Flow, with the token held in the Android Keystore.",
+  "publisher": "kodra",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "vscode": "*" },
+  "extensionKind": ["workspace"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": {
+    "virtualWorkspaces": true,
+    "untrustedWorkspaces": { "supported": true }
+  }
+}

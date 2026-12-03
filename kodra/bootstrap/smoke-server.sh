@@ -71,16 +71,22 @@ trap cleanup EXIT
 # cannot distinguish "an argument it rejects" from "a crash before the first line", so the
 # second attempt is the experiment and the log decides.
 start_server() {
-	local log="$1"
-	shift
+	local log="$1" mode="$2"
+	shift 2
 	# --log trace is the server's own idea of what it is doing: the silent exit has produced
 	# nothing but bionic linker warnings, and the trace is the only account available.
 	# The preload writes console output synchronously and reports the exit stack: without it a
 	# server that calls process.exit() leaves nothing but the linker's own warnings in the log,
 	# because console output on a pipe is asynchronous and is dropped when the process ends.
+	local -a command=("$node" "$main")
+	if [ "$mode" = "--launcher" ]; then
+		# The packaged launcher is a POSIX shell script with a shebang Android cannot honour.
+		command=("$prefix/bin/bash" "$1")
+		shift
+	fi
 	NODE_OPTIONS="--require $prefix/opt/smoke/lib/preload-exit.cjs" \
 		VSCODE_LOGS="$(dirname "$log")/vscode-logs" \
-		"$node" "$main" --log trace "$@" >"$log" 2>&1 &
+		"${command[@]}" "$@" >"$log" 2>&1 &
 	server_pid=$!
 }
 
@@ -97,22 +103,35 @@ wait_for_port() {
 	return 2
 }
 
+# The invocation CI drives against the packaged server on a native ARM64 runner
+# (build/kodra/smokeTestPackagedServer.ts) is the only one known to bind: it includes
+# --server-data-dir, --disable-telemetry and --accept-server-license-terms. The first
+# device builds passed none of them and the server exited before logging anything, so the
+# smoke reproduces the app's invocation exactly, launcher first and server-main.js second.
+server_data="$work/server-data"
+mkdir -p "$server_data" "$work/user-data" "$work/extensions"
+flags=(--host 127.0.0.1 --port 0 --connection-token-file "$token_file" \
+	--server-data-dir "$server_data" --user-data-dir "$work/user-data" \
+	--extensions-dir "$work/extensions" --disable-telemetry --accept-server-license-terms --log trace)
+
+launcher="$(ls "$reh"/bin/* 2>/dev/null | grep -v '/node$' | head -n1 || true)"
+
 port=""
-start_server "$server_log" --host 127.0.0.1 --port 0 \
-	--connection-token-file "$token_file" \
-	--user-data-dir "$work/user-data" \
-	--extensions-dir "$work/extensions"
-if port="$(wait_for_port "$server_log")"; then :; else
-	rc=$?
-	ci_notice "smoke-server" "first attempt ($rc) ended without a bound port; log $(wc -c <"$server_log" | tr -d ' ') bytes: $(tail -n 12 "$server_log" | tr '\n' ' ' | cut -c1-400)"
-	start_server "$server_log.minimal" --host 127.0.0.1 --port 0 --connection-token-file "$token_file"
-	if port="$(wait_for_port "$server_log.minimal")"; then
-		ci_notice "smoke-server" "the server binds without the data-dir flags; first log said: $(tail -n 3 "$server_log" | tr '\n' ' ')"
-	else
+if [ -n "$launcher" ]; then
+	ci_notice "smoke-server" "launcher: ${launcher#"$prefix"/}"
+	start_server "$server_log" --launcher "$launcher" "${flags[@]}"
+	port="$(wait_for_port "$server_log")" || port=""
+	[ -n "$port" ] && ci_notice "smoke-server" "the launcher bound the port"
+fi
+if [ -z "$port" ]; then
+	# A process that never bound must not stay around while the second attempt runs.
+	[ -n "$server_pid" ] && kill "$server_pid" 2>/dev/null || true
+	ci_notice "smoke-server" "launcher attempt: $(tail -n 15 "$server_log" 2>/dev/null | tr '\n' ' ' | cut -c1-500)"
+	start_server "$server_log.direct" --direct "${flags[@]}"
+	if ! port="$(wait_for_port "$server_log.direct")"; then
 		rc=$?
-		ci_error "smoke-server" "the server exited before binding ($rc): $(head -n 20 "$server_log.minimal" | tr '\n' ' ' | cut -c1-600)"
-		ci_notice "smoke-server" "full first log: $(head -n 20 "$server_log" | tr '\n' ' ' | cut -c1-600)"
-		ci_notice "smoke-server" "server log files: $(find "$(dirname "$server_log")/vscode-logs" -type f 2>/dev/null | head -5 | tr '\n' ' ')"
+		ci_error "smoke-server" "the server exited before binding ($rc): $(tail -n 25 "$server_log.direct" | tr '\n' ' ' | cut -c1-900)"
+		ci_notice "smoke-server" "preload present: $(test -f "$prefix/opt/smoke/lib/preload-exit.cjs" && echo yes || echo no); log dir: $(find "$work/user-data/logs" -type f 2>/dev/null | head -3 | tr '\n' ' ')"
 		exit 1
 	fi
 fi

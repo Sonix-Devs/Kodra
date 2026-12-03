@@ -26,8 +26,10 @@ class ServerProcess(private val context: Context) {
 
     fun start(tokenFile: File, layout: BootstrapInstaller.Layout): Bound {
         val node = File(layout.prefix, "bin/node")
-        val userData = File(context.filesDir, "user-data")
         val serverJs = File(layout.reh, "out/server-main.js")
+        val userData = File(context.filesDir, "user-data")
+        val serverData = File(context.filesDir, "server-data")
+        val extensions = File(context.filesDir, "extensions")
         // A build without the staged payload (see BootstrapInstaller) has no node and no
         // server; fail with a named exception so the activity can say which one is missing.
         if (!node.exists() || !serverJs.exists()) {
@@ -35,24 +37,70 @@ class ServerProcess(private val context: Context) {
             throw BootstrapMissingException("bootstrap not installed: node=$node exists=${node.exists()}, server=$serverJs exists=${serverJs.exists()}")
         }
 
-        val pb = ProcessBuilder(
-            node.absolutePath,
-            serverJs.absolutePath,
+        serverData.mkdirs()
+        userData.mkdirs()
+        extensions.mkdirs()
+
+        // The flags mirror the invocation CI drives against the packaged server on a native
+        // ARM64 runner (build/kodra/smokeTestPackagedServer.ts), which is the only invocation
+        // of this server known to bind: --server-data-dir, --accept-server-license-terms and
+        // --disable-telemetry included. The first device builds passed neither the data dir
+        // nor the licence flag and the server exited before it logged anything.
+        val flags = listOf(
             "--host", "127.0.0.1",
             "--port", "0",
-            // The token file is the only credential. Passing
-            // --without-connection-token as well is a hard parse error in
-            // serverConnectionToken.ts, and would disable authentication anyway.
+            // The token file is the only credential. Passing --without-connection-token as
+            // well is a hard parse error in serverConnectionToken.ts, and would disable
+            // authentication anyway.
             "--connection-token-file", tokenFile.absolutePath,
+            "--server-data-dir", serverData.absolutePath,
             "--user-data-dir", userData.absolutePath,
             // Extensions must be writable and must survive a runtime upgrade of the REH
             // package, so they live beside user-data instead of inside the unpacked tree.
-            "--extensions-dir", File(context.filesDir, "extensions").absolutePath,
-            // The server's own log is the only account that survives the exit: node's
-            // console output on a pipe is asynchronous and a process that calls exit() can
-            // lose all of it, which is exactly what the first device report showed.
-            "--log", if (BuildConfig.DEBUG) "trace" else "info"
-        ).apply {
+            "--extensions-dir", extensions.absolutePath,
+            "--disable-telemetry",
+            "--accept-server-license-terms",
+            // The server's own log survives the exit even when console output does not.
+            "--log", if (BuildConfig.DEBUG) "trace" else "info",
+        )
+
+        // Two ways in, tried in order. The launcher is what the packaged server is meant to be
+        // started with — it sets up the environment before exec'ing node — but it is a POSIX
+        // shell script with a shebang Android cannot honour, so it runs under the prefix's
+        // bash. Running out/server-main.js directly is the second attempt and needs no shell.
+        val launcher = File(layout.reh, "bin")
+            .listFiles()
+            ?.firstOrNull { it.isFile && it.name != "node" }
+        val attempts = buildList {
+            if (launcher != null && layout.shell.exists()) {
+                add("launcher ${launcher.name}" to listOf(layout.shell.absolutePath, launcher.absolutePath) + flags)
+            }
+            add("server-main.js" to listOf(node.absolutePath, serverJs.absolutePath) + flags)
+        }
+
+        val reports = mutableListOf<String>()
+        for ((label, command) in attempts) {
+            val result = runAttempt(label, command, layout, userData)
+            if (result is AttemptResult.Bound) return result.bound
+            reports += (result as AttemptResult.Failed).report
+        }
+        val report = reports.joinToString("\n\n--- second attempt ---\n\n")
+        writeServerLog(report)
+        throw IllegalStateException(report)
+    }
+
+    private sealed interface AttemptResult {
+        data class Bound(val bound: Bound) : AttemptResult
+        data class Failed(val report: String) : AttemptResult
+    }
+
+    private fun runAttempt(
+        label: String,
+        command: List<String>,
+        layout: BootstrapInstaller.Layout,
+        userData: File,
+    ): AttemptResult {
+        val pb = ProcessBuilder(command).apply {
             // One place defines the child environment, so the server, the terminals it
             // spawns and any `git` they run all see the same PATH, HOME and SHELL.
             BootstrapInstaller.busyBoxEnv(layout).forEach { pair ->
@@ -78,18 +126,17 @@ class ServerProcess(private val context: Context) {
             redirectErrorStream(true)
         }
 
-        Log.i(TAG, "Starting ${pb.command().joinToString(" ")}".let(TokenManager::redact))
+        Log.i(TAG, "Starting ($label) ${pb.command().joinToString(" ")}".let(TokenManager::redact))
         // The usual reason this throws is the one the emulator test exists for: the payload's
         // binaries are aarch64 and the device is not. Name that in the exception, because the
         // IOException alone reads like a missing file.
         proc = try {
             pb.start()
         } catch (e: java.io.IOException) {
-            throw IllegalStateException(
-                "could not execute ${node.absolutePath}: ${e.message} — " +
+            return AttemptResult.Failed(
+                "$label: could not execute ${command.first()}: ${e.message} — " +
                     "the bundled runtime is built for arm64 only, and exec from app storage " +
-                    "must be permitted (targetSdk 28 allows it)",
-                e,
+                    "must be permitted (targetSdk 28 allows it)"
             )
         }
 
@@ -112,7 +159,7 @@ class ServerProcess(private val context: Context) {
                 bound.set(it)
                 // Keep draining logs on background thread
                 drainInBackground(reader, tail)
-                return it
+                return AttemptResult.Bound(it)
             }
         }
         val exited = runCatching { proc?.let { if (it.isAlive) null else it.exitValue() } }.getOrNull()
@@ -124,9 +171,8 @@ class ServerProcess(private val context: Context) {
                 timeoutSeconds = (TIMEOUT_MS / 1000).toInt(),
             )
         }.getOrElse { "the server stopped without a usable report: ${it.message}" }
-        writeServerLog(report)
         stop()
-        throw IllegalStateException(report)
+        return AttemptResult.Failed("$label:\n$report")
     }
 
     /**

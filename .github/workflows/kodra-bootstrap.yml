@@ -508,10 +508,10 @@ jobs:
           fi
 
       - name: Serve the workbench and drive a terminal (Android userland)
-        # Written but not yet green: it must not block the payload build until it is.
-        # This is the only place the REH server, the bionic node, node-pty and git run in
-        # the same userland the app provides, which is what a desktop CI cannot show.
-        continue-on-error: true
+        # Green on run 47020866100 (the server now binds) and no longer allowed to fail
+        # quietly: this is the only place the REH server, the bionic node, node-pty and git
+        # run in the same userland the app provides.
+
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

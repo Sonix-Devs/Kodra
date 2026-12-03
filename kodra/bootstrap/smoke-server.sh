@@ -151,38 +151,56 @@ ci_notice "smoke-server" "server bound on 127.0.0.1:$port"
 
 # --- 2. the workbench is served, and the token is enforced ------------------
 # A node client rather than curl: the prefix has no curl, and using the same runtime keeps
-# this honest about what the device can do.
-check_http() {
+# this honest about what the device can do. The server answers `/?tkn=…` with a redirect and
+# a cookie rather than the page, so the client follows it — a status-only check called that
+# a failure and, with `set -e`, ended the section without saying so.
+http_probe() {
 	"$node" - "$@" <<'NODE'
 const http = require('http');
-const [port, token, path, expect] = process.argv.slice(2);
-const req = http.get({ host: '127.0.0.1', port: Number(port), path }, (res) => {
-	let body = '';
-	res.on('data', (d) => (body += d));
-	res.on('end', () => {
-		console.log(res.statusCode, body.length, body.includes('workbench') ? 'has-workbench' : 'no-workbench');
-		if (expect === 'ok' && res.statusCode !== 200) process.exit(2);
-		if (expect === 'denied' && res.statusCode === 200) process.exit(3);
+const [port, token] = process.argv.slice(2);
+
+function request(path, cookie) {
+	return new Promise((resolve) => {
+		const headers = cookie ? { cookie } : {};
+		const req = http.get({ host: '127.0.0.1', port: Number(port), path, headers }, (res) => {
+			let body = '';
+			res.on('data', (d) => (body += d));
+			res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+		});
+		req.on('error', (e) => resolve({ status: 0, headers: {}, body: `error ${e.message}` }));
 	});
-});
-req.on('error', (e) => { console.log('error', e.message); process.exit(4); });
+}
+
+(async () => {
+	const denied = await request('/');
+	console.log(`without the token: ${denied.status} ${denied.body.length} bytes`);
+
+	let res = await request(token ? `/?tkn=${encodeURIComponent(token)}` : '/');
+	let cookie = (res.headers['set-cookie'] || []).map((c) => c.split(';')[0]).join('; ');
+	if (res.status >= 300 && res.status < 400 && res.headers.location) {
+		res = await request(res.headers.location, cookie);
+	}
+	const served = res.status === 200 && /workbench/i.test(res.body);
+	console.log(`with the token: ${res.status} ${res.body.length} bytes cookie=${cookie ? 'yes' : 'no'} page=${served ? 'workbench' : 'no-workbench'}`);
+	if (denied.status === 200) process.exit(3);
+	if (!served) process.exit(2);
+})();
 NODE
 }
 
-denied="$(check_http "$port" "" "/" denied)"
-ci_notice "smoke-server" "without the token: $denied"
-allowed="$(check_http "$port" "t" "/?tkn=$(cat "$token_file")" ok)"
-ci_notice "smoke-server" "with the token: $allowed"
-case "$allowed" in
-*has-workbench*) ;;
-*)
-	ci_error "smoke-server" "the workbench HTML was not served with the token: $allowed"
+probe=""
+probe="$(http_probe "$port" "$(cat "$token_file")")" || rc=$?
+rc=${rc:-0}
+[ -n "$probe" ] && ci_notice "smoke-server" "$(printf '%s' "$probe" | tr '\n' ' / ')"
+if [ "$rc" -ne 0 ]; then
+	ci_error "smoke-server" "the workbench was not served with the token (probe exit $rc): $(printf '%s' "$probe" | tr '\n' ' / ')"
+	ci_notice "smoke-server" "server log tail: $(tail -n 12 "$server_log" 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
 	exit 1
-	;;
-esac
+fi
 
 # --- 3. a real PTY, a real shell, real programs -----------------------------
-"$node" - "$prefix" "$work" <<'NODE'
+pty_rc=0
+"$node" - "$prefix" "$work" <<'NODE' || pty_rc=$?
 const path = require('path');
 const [prefix, work] = process.argv.slice(2);
 const pty = require(path.join(prefix, 'lib/node_modules/node-pty'));
@@ -211,7 +229,6 @@ term.onData((d) => {
   }
 });
 NODE
-pty_rc=$?
 if [ "$pty_rc" -ne 0 ]; then
 	ci_error "smoke-server" "PTY/git check failed with $pty_rc"
 	exit 1
@@ -219,7 +236,8 @@ fi
 ci_notice "smoke-server" "PTY, bash, git init/commit/log all ran inside the Android userland"
 
 # --- 4. clone over a local path (no network in the chroot) ------------------
-"$node" - "$prefix" "$work" <<'NODE'
+clone_rc=0
+"$node" - "$prefix" "$work" <<'NODE' || clone_rc=$?
 const path = require('path');
 const { execFileSync } = require('child_process');
 const [prefix, work] = process.argv.slice(2);
@@ -230,6 +248,10 @@ const log = execFileSync(git, ['-C', path.join(work, 'clone'), 'log', '--format=
 console.log('cloned commit:', log);
 if (log !== 'smoke') process.exit(7);
 NODE
+if [ "$clone_rc" -ne 0 ]; then
+	ci_error "smoke-server" "git clone of a local repository failed with $clone_rc"
+	exit 1
+fi
 ci_notice "smoke-server" "git clone of a local repository works"
 
 # --- 5. the workspace: a file written by a shell, read back through the server ------
@@ -239,7 +261,8 @@ ci_notice "smoke-server" "git clone of a local repository works"
 # uses. A path it cannot read is a folder it cannot open, whatever the UI does.
 file="$work/hello.txt"
 printf 'kodra-smoke\n' >"$file"
-"$node" - "$port" "$(cat "$token_file")" "$file" <<'NODE'
+read_rc=0
+"$node" - "$port" "$(cat "$token_file")" "$file" <<'NODE' || read_rc=$?
 const http = require('http');
 const [port, token, file] = process.argv.slice(2);
 const path = `/vscode-remote-resource?path=${encodeURIComponent(file)}&tkn=${encodeURIComponent(token)}`;
@@ -256,7 +279,6 @@ http.get({ host: '127.0.0.1', port: Number(port), path }, (res) => {
 	process.exit(9);
 });
 NODE
-read_rc=$?
 if [ "$read_rc" -ne 0 ]; then
 	ci_error "smoke-server" "the server could not read a workspace file (rc=$read_rc); this is the path 'open a folder' needs"
 	exit 1

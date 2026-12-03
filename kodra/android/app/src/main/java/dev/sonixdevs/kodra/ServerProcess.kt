@@ -81,7 +81,7 @@ class ServerProcess(private val context: Context) {
         val reports = mutableListOf<String>()
         for ((label, command) in attempts) {
             val result = runAttempt(label, command, layout, userData)
-            if (result is AttemptResult.Bound) return result.bound
+            if (result is AttemptResult.Started) return result.bound
             reports += (result as AttemptResult.Failed).report
         }
         val report = reports.joinToString("\n\n--- second attempt ---\n\n")
@@ -89,8 +89,9 @@ class ServerProcess(private val context: Context) {
         throw IllegalStateException(report)
     }
 
+    /** `Started` rather than `Bound`: the nested name shadowed [ServerProcess.Bound]. */
     private sealed interface AttemptResult {
-        data class Bound(val bound: Bound) : AttemptResult
+        data class Started(val bound: Bound) : AttemptResult
         data class Failed(val report: String) : AttemptResult
     }
 
@@ -159,7 +160,7 @@ class ServerProcess(private val context: Context) {
                 bound.set(it)
                 // Keep draining logs on background thread
                 drainInBackground(reader, tail)
-                return AttemptResult.Bound(it)
+                return AttemptResult.Started(it)
             }
         }
         val exited = runCatching { proc?.let { if (it.isAlive) null else it.exitValue() } }.getOrNull()

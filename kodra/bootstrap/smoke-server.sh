@@ -49,6 +49,18 @@ else
 fi
 [ -f "$main" ] || { ci_error "smoke-server" "no server entry point at $main"; exit 1; }
 
+# The capability that decides whether this server can start at all: a V8 with ICU compiles
+# a Unicode property escape, one without ICU throws "Invalid property name in character
+# class", and the server's module loader uses such a regex on its first file URL. Node
+# 24.22.1 built with --with-intl=none dies there in milliseconds and says nothing, so the
+# check is a separate, named section rather than a footnote in the server's output.
+if ! "$node" -e 'new RegExp("[\\p{L}]", "u"); if (typeof Intl !== "object") process.exit(2)' 2>/dev/null; then
+	ci_error "smoke-server" "node has no ICU: Unicode property escapes (\\p{L}) and Intl are unavailable, and the server cannot start without them"
+	ci_notice "smoke-server" "rebuild node with --with-intl=small-icu (kodra/bootstrap/packages/node.sh)"
+	exit 1
+fi
+ci_notice "smoke-server" "node supports Unicode property escapes and Intl"
+
 printf '%s' "${KODRA_TOKEN:-$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')}" >"$token_file"
 chmod 600 "$token_file"
 

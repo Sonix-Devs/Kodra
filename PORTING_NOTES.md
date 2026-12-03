@@ -604,3 +604,35 @@ Status: **Blocked: REH server exits before binding in the Android userland.** No
 not the mount, not the payload digest. It is a server-start bug under bionic and it is worth
 less time than the device test (owner's call), so it is parked here with the trace flags in
 place rather than guessed at.
+
+## 2026-11-27 — the answer: node was built without ICU
+
+Both the tablet and the bionic smoke died the same way — the server exiting in milliseconds
+with nothing but two linker warnings — and the fix that revealed it was making the process's
+console output synchronous (a `--require` preload, `kodra/bootstrap/lib/preload-exit.cjs`).
+The first run with it printed the whole story in one line:
+
+```
+[kodra-preload] uncaught: SyntaxError: Invalid regular expression:
+  /[a-zA-Z0-9_<>\-\./\\:\*\?\+\[\]\^,#@;"%\$\p{L}-]+/uy: Invalid property name in character class
+    at compileSourceTextModule (node:internal/modules/esm/utils:319:16)
+```
+
+`--with-intl=none` removed ICU, and **V8 needs ICU to compile a Unicode property escape**.
+The server's ESM module loader validates file URLs with exactly that regex, so it threw during
+module compilation, before any logging existed, and `process.exit()` took the message with it.
+
+Three consequences, all now in the tree:
+
+* `kodra/bootstrap/packages/node.sh` builds with `--with-intl=small-icu`: ICU from the bundled
+  sources with character data and English, no `icupkg` host tool and no 30 MB data download,
+  which is what `\p{...}` and the workbench's `Intl` calls need.
+* `smoke-server.sh` opens with a named check for it — `new RegExp("[\\p{L}]", "u")` plus an
+  `Intl` test — so this class of bug can never again look like "the server exited".
+* The app runs the server with the preload preloaded and `--trace-exit --trace-uncaught`, and
+  puts the exit code, the output tail and the server's own log on the error screen; the same
+  report is appended to `files/logs/server.log`.
+
+The lesson worth keeping: an exit status and a stack are not diagnostics unless the process's
+output survives the exit, and a build flag that "keeps a dependency out" can remove a
+capability the consumer assumes is part of the language.

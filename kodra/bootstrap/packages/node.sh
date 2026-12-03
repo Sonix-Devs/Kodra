@@ -4,10 +4,14 @@
 # nodejs.org/dist: that tarball is a glibc build whose interpreter is
 # ld-linux-aarch64.so.1, which Android cannot load.
 #
-# --with-intl=none keeps ICU out: full ICU is a 30 MB data blob plus a host
-# toolchain for icupkg, and it is a separate decision. Node reports
-# process.config.variables.icu_small=false, so the gap is visible rather than
-# silently patched over.
+# --with-intl=small-icu, not none. With no ICU, V8 cannot compile a Unicode property
+# escape: `new RegExp("[\\p{L}]", "u")` throws "Invalid property name in character class".
+# The VS Code server's module loader uses exactly that regex to validate file URLs, so a
+# node without ICU executes the server for a few milliseconds and exits — which is what
+# every failed launch so far was, on the tablet and in CI alike. small-icu builds ICU from
+# the bundled sources with the character data and the English locale only: it needs no
+# icupkg host tool and no 30 MB data download, and it is enough for \p{...} and for the
+# Intl calls the workbench makes.
 PKG_VERSION=24.22.1
 PKG_URL="https://nodejs.org/dist/v24.22.1/node-v24.22.1.tar.xz"
 # From https://nodejs.org/dist/v24.22.1/SHASUMS256.txt (published checksum list).
@@ -147,7 +151,7 @@ STUB
 			--dest-os=android \
 			--dest-cpu=arm64 \
 			--cross-compiling \
-			--with-intl=none \
+			--with-intl=small-icu \
 			--openssl-no-asm \
 			"-Dandroid_ndk_path=$ANDROID_NDK_ROOT" \
 			"-Dhost_os=$NODE_HOST_OS" \

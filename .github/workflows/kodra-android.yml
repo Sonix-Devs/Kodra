@@ -106,6 +106,18 @@ jobs:
           } > "$RUNNER_TEMP/comment.md"
           gh pr comment "${{ github.event.pull_request.number }}" --body-file "$RUNNER_TEMP/comment.md"
 
+      - name: Check the preload the app runs
+        # The app copies this out of its assets on first use. A rename in the repository
+        # without a rename here would leave every server failure silent again — which is the
+        # bug the preload fixes — so its presence and syntax are asserted before the build.
+        run: |
+          set -euo pipefail
+          file=kodra/android/app/src/main/assets/preload-exit.cjs
+          test -f "$file" || { echo "::error title=preload::$file is missing"; exit 1; }
+          node --check "$file"
+          grep -q 'kodra-preload' "$file" || { echo "::error title=preload::the preload does not report exits"; exit 1; }
+          echo "preload ok: $(wc -c <"$file") bytes"
+
       - name: Test the Kodra extensions
         run: |
           # The two payload extensions are tested against the real credential channel

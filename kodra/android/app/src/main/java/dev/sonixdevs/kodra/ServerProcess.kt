@@ -67,10 +67,13 @@ class ServerProcess(private val context: Context) {
             // Kodra's own extensions (the `github` auth provider, the first-run dialog) find
             // the prefix through this rather than guessing it from HOME.
             environment()["KODRA_PREFIX"] = layout.prefix.absolutePath
-            // --trace-exit prints a stack trace for every process.exit() the server calls,
-            // and --trace-uncaught does the same for an uncaught throw; a silent exit is
-            // otherwise indistinguishable from a crash that never printed.
-            environment()["NODE_OPTIONS"] = "--trace-exit --trace-uncaught"
+            // --trace-exit prints a stack trace for every process.exit() the server calls and
+            // --trace-uncaught for an uncaught throw; the preload makes the output survive the
+            // exit at all. Without both, a server that fails in its first second leaves the
+            // log with nothing in it, which is exactly what the tablet showed.
+            val preload = ServerPreload.write(context)
+            environment()["NODE_OPTIONS"] =
+                "--trace-exit --trace-uncaught --require ${preload.absolutePath}"
             directory(layout.home)
             redirectErrorStream(true)
         }

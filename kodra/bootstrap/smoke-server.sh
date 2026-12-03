@@ -75,7 +75,11 @@ start_server() {
 	shift
 	# --log trace is the server's own idea of what it is doing: the silent exit has produced
 	# nothing but bionic linker warnings, and the trace is the only account available.
-	VSCODE_LOGS="$(dirname "$log")/vscode-logs" \
+	# The preload writes console output synchronously and reports the exit stack: without it a
+	# server that calls process.exit() leaves nothing but the linker's own warnings in the log,
+	# because console output on a pipe is asynchronous and is dropped when the process ends.
+	NODE_OPTIONS="--require $prefix/opt/smoke/lib/preload-exit.cjs" \
+		VSCODE_LOGS="$(dirname "$log")/vscode-logs" \
 		"$node" "$main" --log trace "$@" >"$log" 2>&1 &
 	server_pid=$!
 }
